@@ -1039,6 +1039,8 @@ img.fade.ok{opacity:1}
 .martir-mark span{font-weight:500;text-transform:uppercase;letter-spacing:.08em;margin-right:-.08em;font-size:inherit}
 .martir-mark small{font-family:var(--font);font-weight:400;font-size:clamp(11px,1.15vw,17px);letter-spacing:.7em;margin-right:-.7em;text-transform:uppercase;margin-top:.9em}
 .slide__title .martir-mark span{font-size:clamp(56px,9vw,150px)}
+/* «Lo más vendido»: primera sección bajo el banner de Badass y Martir */
+.top-ventas{border-bottom:1px solid var(--line)}
 .lines{padding:0}
 .ln{padding:clamp(56px,6vw,96px) 0;border-bottom:1px solid var(--line)}
 .ln__head{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,4vw,80px);align-items:end;margin-bottom:clamp(28px,3vw,44px)}

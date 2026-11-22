@@ -559,16 +559,19 @@ function priceHTML(p, withOff = true) {
 function cardHTML(p, opts) {
   const showStyle = !!(opts && opts.style === true);
   const tag = p.agotado ? `<span class="tag tag--out">Agotado</span>` : p.deal ? `<span class="tag">-${pct(p)}%</span>` : p.isNew ? `<span class="tag tag--new">Nuevo</span>` : "";
-  const url = productUrl(p);
+  // opts.color (opcional, lo usa «Lo más vendido»): la tarjeta muestra ese color, abre la ficha en él y sus tallas son las de ese color
+  const col = opts && opts.color && p.colors.some(c => c[0] === opts.color) ? opts.color : "";
+  const imgs = col ? colorImgs(p, col) : p.imgs;
+  const url = productUrl(p) + (col ? "&c=" + encodeURIComponent(col) : "");
   return `<article class="card${p.agotado ? " card--out" : ""}">
-    <div class="card__img" style="--ph:${fotoColor(p.imgs[0])}">
+    <div class="card__img" style="--ph:${fotoColor(imgs[0])}">
       <a class="card__link" href="${url}" aria-label="Ver ${esc(p.name)}">
-        ${pic(p.imgs[0], SZ.card, { cls: "img-main", alt: p.name, fade: true })}
-        ${pic(p.imgs[1] || p.imgs[0], SZ.card, { cls: "img-hover", hold: true })}
+        ${pic(imgs[0], SZ.card, { cls: "img-main", alt: p.name, fade: true })}
+        ${pic(imgs[1] || imgs[0], SZ.card, { cls: "img-hover", hold: true })}
       </a>
       ${tag}
-      ${p.agotado ? "" : `<div class="sizes">${p.sizes.map(s => tallaLibre(p, s)
-        ? `<button type="button" data-qv="${p.slug}" data-size="${s}" aria-label="Talla ${s} de ${esc(p.name)}">${s}</button>`
+      ${p.agotado ? "" : `<div class="sizes">${p.sizes.map(s => tallaLibre(p, s, col)
+        ? `<button type="button" data-qv="${p.slug}" data-size="${s}"${col ? ` data-color="${esc(col)}"` : ""} aria-label="Talla ${s} de ${esc(p.name)}">${s}</button>`
         : `<button type="button" class="no" disabled aria-label="Talla ${s} de ${esc(p.name)} agotada">${s}</button>`).join("")}</div>`}
     </div>
     <div class="card__info">
@@ -1196,10 +1199,11 @@ function initCuenta() {
 
 /* ---------- Vista rápida ---------- */
 const qv = { p: null, size: null, color: null };
-function openQV(slug, size) {
+function openQV(slug, size, color) {
   const p = findProduct(slug); if (!p || !$("#modal")) return;
-  // Empieza en un color que tenga la talla tocada (o cualquier talla disponible)
-  const col = (size && p.colors.find(([c]) => tallaLibre(p, size, c))) || p.colors.find(([c]) => colorLibre(p, c)) || p.colors[0];
+  // Empieza en el color de la tarjeta (si lo indica y tiene esa talla), si no en un color que tenga la talla tocada (o cualquier talla disponible)
+  const col = (color && p.colors.find(([c]) => c === color && (!size || tallaLibre(p, size, c))))
+    || (size && p.colors.find(([c]) => tallaLibre(p, size, c))) || p.colors.find(([c]) => colorLibre(p, c)) || p.colors[0];
   Object.assign(qv, { p, size: size || null, color: col[0] });
   setPic($("#qvImg"), colorImgs(p, qv.color)[0], "(max-width:640px) 100vw, 480px"); $("#qvImg").alt = p.name;
   $("#qvCat").textContent = [catOf(p.cat)?.name, lineName(p)].filter(Boolean).join(" · ");
@@ -1252,7 +1256,7 @@ function initQV() {
   });
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-qv]");
-    if (b) { e.preventDefault(); openQV(b.dataset.qv, b.dataset.size); }
+    if (b) { e.preventDefault(); openQV(b.dataset.qv, b.dataset.size, b.dataset.color); }
   });
 }
 
@@ -1420,6 +1424,7 @@ function initColeccion() {
   root.innerHTML = `
   ${heroHTML(st)}
   ${st.marquee ? `<div class="mq" aria-hidden="true"><div class="mq__track">${st.marquee.map(w => `<span>${esc(w)}</span>`).join("").repeat(2)}</div></div>` : ""}
+  ${topVentasHTML(st, items)}
   ${linesHTML(st, items)}
 
   <section class="cats" id="ofertas">
@@ -1487,6 +1492,24 @@ function initColeccion() {
   });
   initHero();
   initCountdown();
+}
+
+/* «Lo más vendido»: lo primero bajo el banner. Se arma solo con las prendas del mundo que tienen stock FÍSICO
+   (panel → Stock › Físico) en algún color visible y talla disponible; primero las que tienen más unidades.
+   Cada tarjeta muestra el color que tiene stock físico. Si ninguna tiene, la sección no aparece. */
+const fisicoColor = (p, color) => p.sizes.reduce((n, t) => n + (tallaLibre(p, t, color) ? fisicoDe(p, color, t) : 0), 0);
+function topVentasHTML(st, items) {
+  const list = items.filter(p => !p.agotado).map(p => {
+    const cols = p.colors.map(([c]) => [c, fisicoColor(p, c)]).filter(([, n]) => n > 0);
+    return cols.length ? { p, color: cols[0][0], n: cols.reduce((s, [, n]) => s + n, 0) } : null;
+  }).filter(Boolean).sort((a, b) => b.n - a.n);
+  if (!list.length) return "";
+  return `<section class="top-ventas" id="lo-mas-vendido" aria-label="Lo más vendido">
+    <div class="wrap">
+      <div class="sec-head reveal"><div><div class="label">${esc(st.name)}<span class="line"></span></div><h2 class="h2">Lo más vendido</h2></div>${arrowsHTML("trackTop")}</div>
+      <div class="track" id="trackTop">${list.map(x => cardHTML(x.p, x.color !== x.p.colors[0][0] ? { color: x.color } : undefined)).join("")}</div>
+    </div>
+  </section>`;
 }
 
 /* Bloques de cada línea dentro del mundo: Bassic y Bleesst (Badass) o Maison × Uomo Cattivo (Martir) */

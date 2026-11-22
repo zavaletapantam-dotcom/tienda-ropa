@@ -40,15 +40,15 @@ window.STYLES = {
     desc: "El lado urbano, cómodo y expresivo. Ropa pensada para el día a día, con actitud y libertad de movimiento.",
     short: "Urbano, cómodo y expresivo. Bassic y Bleesst.",
     lines: ["bassic", "bleesst"],
-    panel: "panter-negro-a.webp",
+    panel: "clasico-negro-a.png",
     heroes: [
-      { img: "panter-negro-a.webp", kicker: "Colección", title: "Badass", sub: "El lado urbano, cómodo y expresivo de MAISON." },
-      { img: "street-gris-a.webp", kicker: "Bleesst", title: "El lado más atrevido", sub: "Estampados, bordados y cortes con actitud." },
+      { img: "clasico-negro-a.png", kicker: "Colección", title: "Badass", sub: "El lado urbano, cómodo y expresivo de MAISON." },
+      { img: "canguro-melange-a.jpg", kicker: "Bassic", title: "Poleras Canguro", sub: "Con capucha y bolsillo canguro, de corte amplio y hombro caído." },
       { img: "polera-basica-acero-a.jpg", kicker: "Bassic", title: "Lo básico, siempre", sub: "Colores enteros, 100% algodón y comodidad para todos los días." },
     ],
     marquee: ["Badass", "Urbano", "Oversize", "Boxy fit", "Bassic", "Bleesst"],
     editorial: {
-      img: "panter-negro-c.webp", kicker: "Manifiesto", title: "Libertad de movimiento",
+      img: "clasico-negro-c.png", kicker: "Manifiesto", title: "Libertad de movimiento",
       text: "Cortes amplios, telas gruesas y prendas pensadas para el día a día. Badass es para quienes visten como viven: con actitud y sin pedir permiso.",
     },
   },
@@ -58,9 +58,9 @@ window.STYLES = {
     desc: "El lado pesado, refinado y estructurado. Prendas de mayor calidad, con cortes precisos y una construcción impecable.",
     short: "Refinado y estructurado. Maison × Uomo Cattivo.",
     lines: ["uomo-cattivo"],
-    panel: "business-verde-a.webp",
+    panel: "luxury-negro-a.jpg",
     heroes: [
-      { img: "business-verde-a.webp", kicker: "Colección", title: "Martir Atelier", sub: "Prendas de mayor calidad, con cortes precisos y una construcción impecable." },
+      { img: "luxury-negro-a.jpg", kicker: "Colección", title: "Martir Atelier", sub: "Prendas de mayor calidad, con cortes precisos y una construcción impecable." },
       { img: "milano-lila-a.webp", kicker: "Maison × Uomo Cattivo", title: "Alta calidad", sub: "La colección creada junto a Uomo Cattivo." },
       { img: "pclasico-beige-a.webp", kicker: "Atelier", title: "Cortes precisos", sub: "Abrigos, casacas y pantalones hechos para durar." },
     ],
@@ -93,7 +93,6 @@ window.LINES = {
     collab: "Maison × Uomo Cattivo",
     desc: "La colección de MAISON junto a Uomo Cattivo: polos, casacas, pantalones y más prendas de alta calidad.",
     points: ["Polos", "Casacas", "Pantalones", "Y más prendas de la colección"],
-    top: { title: "Lo más vendido del día de hoy", slugs: ["polo-luxury-negro", "polo-luxury-blanco", "polo-monarca-negro", "casaca-bolonia", "casaca-milano"] },
   },
 };
 
