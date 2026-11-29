@@ -117,6 +117,7 @@ const MSG = {
   usuario_existe: "Ese usuario ya existe. Elige otro.",
   ya_procesado: "Este pedido ya fue procesado.",
   solo_cancelados: "Solo se pueden eliminar pedidos cancelados.",
+  solo_confirmados: "Solo los pedidos confirmados se pueden marcar como entregados.",
   sin_conexion: "No hay conexión. Revisa tu internet.",
   precio_invalido: "Revisa el precio.",
   precio_antes_invalido: "El precio normal debe ser mayor que el precio final.",
@@ -525,7 +526,7 @@ function pedidoHTML(p) {
   return `<article class="ped ped--${p.estado}" data-cod="${p.codigo}">
     <header class="ped__head">
       <div><span class="ped__cod">${p.codigo}</span><span class="ped__fecha">${fFecha(p.fecha)}${p.editado ? ` · Editado por ${esc(p.editado_por || "—")} el ${fFecha(p.editado)}` : ""}</span></div>
-      <div class="ped__tags"><span class="chip">${ORIGEN[p.origen] || p.origen}</span>${c.registrado ? `<span class="chip chip--teal">Con cuenta</span>` : ""}${p.cupon && p.cupon.aplicado ? `<span class="chip chip--teal">${I.cupon}Cupón</span>` : ""}<span class="pill pill--${p.estado}">${ESTADO[p.estado]}</span></div>
+      <div class="ped__tags"><span class="chip">${ORIGEN[p.origen] || p.origen}</span>${c.registrado ? `<span class="chip chip--teal">Con cuenta</span>` : ""}${p.cupon && p.cupon.aplicado ? `<span class="chip chip--teal">${I.cupon}Cupón</span>` : ""}${p.entregado ? `<span class="chip chip--teal">${I.check}Entregado</span>` : ""}<span class="pill pill--${p.estado}">${ESTADO[p.estado]}</span></div>
     </header>
     <div class="ped__body">
       <div class="ped__cli">
@@ -550,9 +551,19 @@ function pedidoHTML(p) {
         ? `<div class="ped__fin"><p class="ped__done">Cancelado por ${esc(p.procesado_por || "—")} · ${fFecha(p.procesado)}</p>
             <span class="ped__borra" data-elimina="${p.elimina_en ?? 0}">${I.hist}<span>Se elimina en ${mmss(p.elimina_en ?? 0)}</span></span>
             <button class="btn btn--bad btn--sm" type="button" data-accion="eliminar">${I.x}Eliminar ahora</button></div>`
-        : `<p class="ped__done">${ESTADO[p.estado]}${p.origen_stock ? " " + DESDE[p.origen_stock] : ""} por ${esc(p.procesado_por || "—")} · ${fFecha(p.procesado)}</p>`}
+        : `<p class="ped__done">${ESTADO[p.estado]}${p.origen_stock ? " " + DESDE[p.origen_stock] : ""} por ${esc(p.procesado_por || "—")} · ${fFecha(p.procesado)}</p>${entregaPanelHTML(p)}`}
     </footer>
   </article>`;
+}
+/* Pedido confirmado: fecha estimada de entrega (mismas reglas que ve el cliente: CONFIG + fechaEntrega en datos.js)
+   y el botón para marcarlo como entregado (el cliente lo ve en Mis pedidos). */
+const fDiaLargo = d => `${d.toLocaleDateString("es-PE", { timeZone: TZ, weekday: "long" })} ${d.toLocaleDateString("es-PE", { timeZone: TZ, day: "numeric", month: "long" })}`;
+function entregaPanelHTML(p) {
+  if (p.estado !== "procede") return "";
+  if (p.entregado) return `<div class="ped__ent ped__ent--ok">${I.check}<span>Entregado · lo marcó ${esc(p.entregado_por || "—")} · ${fFecha(p.entregado)}</span><button class="lnk-btn" type="button" data-accion="no-entregado">Deshacer</button></div>`;
+  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio") : null;
+  const txt = !f ? "" : f.rapido ? `a más tardar el ${fDiaLargo(f.hasta)}` : `${p.entrega.tipo === "provincia" ? `en la agencia ${esc(C.courier)}, ` : ""}el ${fDiaLargo(f.llega)}${f.franja ? `, ${f.franja}` : ""}`;
+  return `<div class="ped__ent">${I.caja}<span>${txt ? `Entrega estimada: <b>${txt}</b>` : "Sin fecha estimada"}</span><button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
 }
 /* Cuenta regresiva de los cancelados (se borran solos a los 90 segundos de cancelarse) */
 const mmss = seg => `${Math.floor(Math.max(0, seg) / 60)}:${String(Math.max(0, seg) % 60).padStart(2, "0")}`;
@@ -594,6 +605,13 @@ async function vPedidos(m) {
     const b = e.target.closest("[data-accion]"); if (!b) return;
     const p = lista.find(x => x.codigo === b.closest(".ped").dataset.cod); if (!p) return;
     if (b.dataset.accion === "editar") { if (await editarPedido(p)) { await cargar().catch(() => {}); badges(); } return; }
+    if (b.dataset.accion === "entregado" || b.dataset.accion === "no-entregado") {
+      const si = b.dataset.accion === "entregado";
+      b.disabled = true;
+      try { await api(`pedidos/${p.codigo}/entregado`, { method: "POST", body: { entregado: si } }); toast(si ? `Pedido ${p.codigo} marcado como entregado. El cliente ya lo ve en Mis pedidos.` : `Pedido ${p.codigo}: se quitó «Entregado».`); }
+      catch (x) { toast(msg(x)); }
+      await cargar().catch(() => {}); return;
+    }
     if (b.dataset.accion === "eliminar") {
       if (!(await confirmar(`¿Eliminar el pedido ${p.codigo}?`, "<p>Se borra para siempre, con sus prendas. No se puede deshacer.</p>", "Sí, eliminar", "btn--bad"))) return;
       try { await api(`pedidos/${p.codigo}/eliminar`, { method: "POST" }); toast(`Pedido ${p.codigo} eliminado.`); }

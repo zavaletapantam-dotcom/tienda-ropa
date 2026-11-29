@@ -246,6 +246,11 @@ a.kpi:hover{border-color:var(--teal)}
 .ped__fin .btn{margin-left:auto}
 .ped__borra{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:15px;background:var(--bad-bg);color:var(--bad);font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
 .ped__borra svg{width:15px;height:15px}
+/* Pedido confirmado: fecha estimada de entrega y «Marcar como entregado» (fila completa al pie) */
+.ped__ent{flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 14px;background:#fff;border:1px solid var(--line);font-size:14px;color:var(--ink)}
+.ped__ent > svg{width:18px;height:18px;flex:none;color:var(--teal)}
+.ped__ent > span{flex:1;min-width:200px}
+.ped__ent--ok{background:var(--teal-3);border-color:var(--teal-3);color:var(--teal);font-weight:600}
 
 /* ---------- Tablas ---------- */
 .tbl{width:100%;border-collapse:collapse;font-size:15px}

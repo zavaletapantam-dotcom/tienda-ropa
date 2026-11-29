@@ -1259,6 +1259,8 @@ img.fade.ok{opacity:1}
 .co__f.err input,.co__f.err select{border-color:#c0392b}
 .co__eta{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--teal);font-weight:500}
 .co__eta svg{width:18px;height:18px;flex:none}
+/* Fecha estimada bajo el aviso de entrega (carrito y paso de entrega) */
+.ent-fecha{display:block;margin-top:4px;font-size:12px;font-weight:400;line-height:1.45}
 .co__sum{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:4px}
 .co__sum .cart__row b{font-size:15px}
 .co__total b{font-size:20px!important}
@@ -1419,6 +1421,23 @@ img.fade.ok{opacity:1}
 .acct__est--pendiente{background:#FFF2D2;color:#8A5A00}
 .acct__est--procede{background:#E1EFEC;color:var(--teal)}
 .acct__est--cancelado{background:#ECEEEE;color:var(--muted)}
+/* Seguimiento del pedido (Mis pedidos): pasos con su línea y la fecha estimada.
+   Con «.seg» delante para ganarle a «.acct__ped li», que es para la lista de prendas */
+.seg{padding:16px 18px 14px;border-bottom:1px solid var(--line)}
+.seg .seg__pasos{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));list-style:none;margin:0 0 12px;padding:0}
+.seg .seg__pasos li{position:relative;display:flex;flex-direction:column;align-items:center;gap:7px;padding:0;border:0;text-align:center;line-height:1.25;color:var(--muted)}
+.seg .seg__pasos li span{font-size:12px}
+.seg .seg__pasos li::before{content:"";position:absolute;top:6px;left:-50%;width:100%;height:2px;background:var(--line)}
+.seg .seg__pasos li:first-child::before{display:none}
+.seg .seg__pasos li.is-ok::before,.seg .seg__pasos li.is-now::before{background:var(--teal)}
+.seg .seg__pasos i{position:relative;z-index:1;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--line)}
+.seg .seg__pasos .is-ok i{background:var(--teal);border-color:var(--teal)}
+.seg .seg__pasos .is-now i{border-color:var(--teal);box-shadow:0 0 0 4px #E1EFEC}
+.seg .seg__pasos .is-ok span,.seg .seg__pasos .is-now span{color:var(--ink)}
+.seg .seg__pasos .is-now span{font-weight:600}
+.seg__nota{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;font-weight:500;line-height:1.45;color:var(--teal)}
+.seg__nota svg{width:17px;height:17px;flex:none;margin-top:1px}
+.seg > .seg__nota:only-child{font-weight:400;color:var(--muted)}
 .acct__ped ul{list-style:none;padding:6px 18px}
 .acct__ped li{display:grid;grid-template-columns:52px 1fr auto;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--mist-2)}
 .acct__ped li:last-child{border-bottom:0}

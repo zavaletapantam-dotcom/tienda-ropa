@@ -121,6 +121,35 @@ function entregaMsg(p, color, talla, cant = 1, envio) {
   if (!r.rap) return `🚚 ${prov ? `Sale en ${L} por ${C.courier}` : `Entrega en ${L}`}`;
   return `⚡ ${r.rap} en ${R} · 🚚 ${r.lima} en ${L}`;
 }
+/* ---------- Fecha estimada de entrega (reglas en CONFIG; el cálculo es fechaEntrega, en datos.js) ---------- */
+const fmtPE = o => new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", ...o });
+const diaPE = x => Math.floor((new Date(x).getTime() - 5 * 36e5) / 864e5); // número de día en Perú (para saber si es hoy, mañana…)
+const horaPE = () => new Date(Date.now() - 5 * 36e5).getUTCHours();
+const horaTxt = h => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`; // 15 → "3:00 p. m."
+/* "hoy, lunes 30 de noviembre" · "mañana, martes 1 de diciembre" · "ayer, …" · "el miércoles 2 de diciembre" */
+function diaTxt(d) {
+  const nom = `${fmtPE({ weekday: "long" }).format(d)} ${fmtPE({ day: "numeric", month: "long" }).format(d)}`, n = diaPE(d) - diaPE(Date.now());
+  return n === 0 ? `hoy, ${nom}` : n === 1 ? `mañana, ${nom}` : n === -1 ? `ayer, ${nom}` : `el ${nom}`;
+}
+/* Cuándo llega, en palabras: "a más tardar mañana, martes 1 de diciembre" · "el miércoles 2 de diciembre, entre 4 y 8 p. m." */
+const punto = t => (/\.$/.test(t) ? t : t + "."); // cierra la frase sin repetir el punto de "p. m."
+const llegaTxt = (f, envio) => (f.rapido ? `a más tardar ${diaTxt(f.hasta)}`
+  : `${envio === "provincia" ? `a tu agencia ${C.courier} ` : ""}${diaTxt(f.llega)}${f.franja ? `, ${f.franja}` : ""}`);
+/* Fecha estimada del carrito (texto simple, sirve para la página y para WhatsApp): como si el pago se aprobara hoy.
+   Prendas con stock físico y sin él pueden llegar en fechas distintas (dos entregas). */
+function fechaCarrito(envio) {
+  const en = entregaCarrito(); if (!(en.rap + en.lima) || typeof fechaEntrega !== "function") return "";
+  const ahora = new Date(), env = envio || "domicilio", g = []; // g = [prendas, cuándo llega, ¿24 horas sin hora de corte?]
+  if (en.rap) { const f = fechaEntrega(ahora, "almacen", env); g.push([en.rap, llegaTxt(f, env), f.rapido]); }
+  if (en.lima) { const f = fechaEntrega(ahora, "proveedor", env); g.push([en.lima, llegaTxt(f, env), f.rapido]); }
+  const conCorte = g.some(x => !x[2]), antes = horaPE() < C.corte, dos = g.length === 2 && g[0][1] !== g[1][1];
+  const si = conCorte && antes ? `Si tu pago se aprueba hoy antes de las ${horaTxt(C.corte)}` : "Si tu pago se aprueba hoy";
+  // Pasada la hora de corte, lo que sale por Shalom se va un día después
+  const despues = !(conCorte && antes) ? "" : dos && g[0][2] ? " Si se aprueba después, la segunda entrega llega un día más tarde." : " Si se aprueba después, llega un día más tarde.";
+  if (!dos) return punto(`${si}, llega ${g[0][1]}`) + despues;
+  return punto(`${si}: ${prendas(g[0][0])} ${g[0][0] === 1 ? "llega" : "llegan"} ${g[0][1]}, y ${prendas(g[1][0])} ${g[1][1]}`) + despues;
+}
+const fechaCarritoHTML = envio => { const t = fechaCarrito(envio); return t ? `<small class="ent-fecha">${esc(t)}</small>` : ""; };
 function aplicarCatalogo(c) {
   if (!c || !c.p) return;
   for (let i = PRODUCTS.length - 1; i >= 0; i--) {
@@ -874,9 +903,10 @@ function orderMsg(o, codigo, cup) {
 /* Resumen de la entrega para el mensaje de WhatsApp */
 function entregaResumenMsg(envio) {
   const en = entregaCarrito(), R = corto(plazoRap()), L = plazoLima(), prov = envio === "provincia";
-  if (!en.lima) return prov ? `🕒 *Sale por ${C.courier}:* en ${R}` : `🕒 *Entrega:* en ${R}`;
-  if (!en.rap) return prov ? `🕒 *Sale por ${C.courier}:* en ${L}` : `🕒 *Entrega:* en ${L}`;
-  return `🕒 *${prov ? `Sale en dos envíos por ${C.courier}` : "Entrega en dos partes"}:* ${prendas(en.rap)} en ${R} y ${prendas(en.lima)} en ${L} (2.º envío sin costo adicional)`;
+  const fe = fechaCarrito(envio), fecha = fe ? `\n📅 *Fecha estimada:* ${fe}` : ""; // fecha según la hora de corte (CONFIG)
+  if (!en.lima) return (prov ? `🕒 *Sale por ${C.courier}:* en ${R}` : `🕒 *Entrega:* en ${R}`) + fecha;
+  if (!en.rap) return (prov ? `🕒 *Sale por ${C.courier}:* en ${L}` : `🕒 *Entrega:* en ${L}`) + fecha;
+  return `🕒 *${prov ? `Sale en dos envíos por ${C.courier}` : "Entrega en dos partes"}:* ${prendas(en.rap)} en ${R} y ${prendas(en.lima)} en ${L} (2.º envío sin costo adicional)` + fecha;
 }
 function renderCheckout() {
   const o = coData(), cup = cuponElegido(), ef = efectoCuponCarrito(cup, o.entrega), env = ef ? ef.envio : shipCost(o.entrega), desc = ef ? ef.desc : 0;
@@ -895,12 +925,12 @@ function renderCheckout() {
   $("#coShip").hidden = o.entrega !== "domicilio"; $("#coProv").hidden = o.entrega !== "provincia";
   if (o.entrega === "provincia") loadUbigeo().catch(() => {});
   const en = entregaCarrito(), R = corto(plazoRap()), L = plazoLima();
-  $("#coEtaD span").innerHTML = !en.lima ? `Entrega en <b>${R}</b>.`
+  $("#coEtaD span").innerHTML = (!en.lima ? `Entrega en <b>${R}</b>.`
     : !en.rap ? `Entrega en <b>${L}</b>.`
-    : `Llega en dos entregas: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`;
-  $("#coEtaP span").innerHTML = !en.lima ? `Sale por ${esc(C.courier)} en <b>${R}</b>.`
+    : `Llega en dos entregas: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`) + fechaCarritoHTML("domicilio");
+  $("#coEtaP span").innerHTML = (!en.lima ? `Sale por ${esc(C.courier)} en <b>${R}</b>.`
     : !en.rap ? `Sale por ${esc(C.courier)} en <b>${L}</b>.`
-    : `Sale en dos envíos por ${esc(C.courier)}: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`;
+    : `Sale en dos envíos por ${esc(C.courier)}: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`) + fechaCarritoHTML("provincia");
   $("#coSub").textContent = money(cartSub()) + (cartAsk() ? " + a consultar" : "");
   $("#coShipCost").textContent = { "": "—", recojo: "Sin costo", provincia: C.provinciaCosto }[o.entrega] ?? (env ? money(env) : ef && cup.tipo === "envio" ? "Gratis (cupón)" : "Gratis");
   $("#coTotal").textContent = money(cartSub() - desc + env) + (cartAsk() ? " + a consultar" : "") + (o.entrega === "provincia" ? " + envío" : "");
@@ -959,9 +989,11 @@ function renderCart() {
   const en = entregaCarrito(), ce = $("#cartEnt");
   ce.hidden = !(en.rap + en.lima);
   ce.className = "cart__ent" + (en.lima && en.rap ? " cart__ent--mix" : en.rap ? " cart__ent--rap" : "");
-  ce.innerHTML = !en.lima ? `${I.rayo}<span>Entrega en <b>${corto(plazoRap())}</b></span>`
-    : !en.rap ? `${I.truck}<span>Entrega en <b>${plazoLima()}</b></span>`
-    : `${I.rayo}<span>Llega en dos entregas: <b>${prendas(en.rap)} en ${corto(plazoRap())}</b> y <b>${prendas(en.lima)} en ${plazoLima()}</b>. El segundo envío no tiene costo adicional.</span>`;
+  // Debajo, la fecha estimada (con la forma de entrega elegida antes en este equipo; si no, a domicilio)
+  const fe = fechaCarritoHTML(coData().entrega);
+  ce.innerHTML = !en.lima ? `${I.rayo}<span>Entrega en <b>${corto(plazoRap())}</b>${fe}</span>`
+    : !en.rap ? `${I.truck}<span>Entrega en <b>${plazoLima()}</b>${fe}</span>`
+    : `${I.rayo}<span>Llega en dos entregas: <b>${prendas(en.rap)} en ${corto(plazoRap())}</b> y <b>${prendas(en.lima)} en ${plazoLima()}</b>. El segundo envío no tiene costo adicional.${fe}</span>`;
 }
 /* Entrega de cada prenda del carrito y del pedido completo (en unidades), según el stock físico */
 function ciEntrega(p, x) {
@@ -982,6 +1014,7 @@ function openCart(flash) {
   const c = $("#cart"); if (!c) return;
   closeQV(); $("#drawer")?.classList.remove("open");
   cartFrom = document.activeElement;
+  renderCart(); // la fecha estimada se vuelve a calcular con la hora de ahora
   showCheckout(false);
   c.classList.add("open"); c.setAttribute("aria-hidden", "false"); document.body.style.overflow = "hidden";
   if (flash != null) { const el = $(`.ci[data-i="${flash}"]`); if (el) { el.classList.add("flash"); el.scrollIntoView({ block: "nearest" }); } }
@@ -2040,6 +2073,27 @@ function initContacto() {
    PÁGINA: MI CUENTA (historial, promociones, cerrar sesión y eliminar cuenta)
    ========================================================= */
 const ESTADO_PEDIDO = { pendiente: "En confirmación", procede: "Confirmado", cancelado: "Cancelado" };
+/* Seguimiento de un pedido confirmado: los pasos se estiman con la hora en que se aprobó el pago y las reglas de entrega (CONFIG);
+   «Entregado» solo aparece cuando el panel lo marca. Stock físico a domicilio (24 horas) no pasa por «En traslado». */
+function seguimiento(p) {
+  if (p.estado !== "procede" || typeof fechaEntrega !== "function") return null;
+  const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env) : null;
+  const pasos = f && f.rapido ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
+  const i = p.entregado ? pasos.length - 1 : !f || f.rapido || Date.now() < f.sale.getTime() ? 1 : 2;
+  const nota = p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.`
+    : !f ? "" : punto(`${env === "provincia" && !f.rapido ? `Llegada estimada a tu agencia ${C.courier}` : "Entrega estimada"}: ${f.rapido ? `a más tardar ${diaTxt(f.hasta)}` : `${diaTxt(f.llega)}${f.franja ? `, ${f.franja}` : ""}`}`);
+  return { pasos, i, actual: pasos[i], nota, hecho: !!p.entregado };
+}
+/* Nombre del estado para las etiquetas: el paso del seguimiento si ya está confirmado */
+const estadoTxt = p => (seguimiento(p) || {}).actual || ESTADO_PEDIDO[p.estado] || p.estado;
+function seguimientoHTML(p) {
+  if (p.estado === "pendiente") return `<div class="seg"><p class="seg__nota">${I.clock}<span>Cuando se apruebe tu pago verás aquí la fecha estimada de entrega.</span></p></div>`;
+  const s = seguimiento(p); if (!s) return "";
+  return `<div class="seg${s.hecho ? " seg--ok" : ""}">
+    <ol class="seg__pasos" style="--n:${s.pasos.length}">${s.pasos.map((t, k) => `<li class="${k < s.i || s.hecho ? "is-ok" : k === s.i ? "is-now" : ""}"${k === s.i ? ' aria-current="step"' : ""}><i aria-hidden="true"></i><span>${t}</span></li>`).join("")}</ol>
+    ${s.nota ? `<p class="seg__nota">${s.hecho ? I.checkc : I.truck}<span>${esc(s.nota)}</span></p>` : ""}
+  </div>`;
+}
 function cuentaApi(method = "GET", body, ruta = "") {
   return fetch("/api/cuenta" + ruta, {
     method, credentials: "same-origin", cache: "no-store",
@@ -2189,7 +2243,7 @@ async function initMiCuenta() {
           ${D.pedidos.length ? D.pedidos.slice(0, 3).map(p => {
             const u = p.items.reduce((s, i) => s + i.cantidad, 0);
             return `<div class="pf-ped">${p.items[0] ? imgItem(p.items[0], "54px") : `<span class="ph"></span>`}<div><b>Pedido ${esc(p.codigo)}</b>${u} ${u === 1 ? "producto" : "productos"} · ${money(p.total)}<br>${esc(fecha(p.fecha))}</div>
-              <span class="pill pill--${p.estado}">${p.estado === "procede" ? I.checkc : I.clock}${ESTADO_PEDIDO[p.estado] || p.estado}</span></div>`;
+              <span class="pill pill--${p.estado}">${p.estado === "procede" ? I.checkc : I.clock}${esc(estadoTxt(p))}</span></div>`;
           }).join("") : `<p class="pf-ped__vacio">Todavía no tienes pedidos.</p>`}
         </div>
 
@@ -2209,7 +2263,8 @@ async function initMiCuenta() {
         const otro = p.cupon && p.cupon.desc ? Math.round((p.descuento - p.cupon.desc) * 100) / 100 : p.descuento;
         const envioGratisCupon = p.cupon && p.cupon.tipo === "envio";
         return `<article class="acct__ped">
-        <header><b>${esc(p.codigo)}</b><span>${fecha(p.fecha)}</span>${p.puntos ? `<span class="acct__pts">+${pts(p.puntos)} pts</span>` : ""}<span class="acct__est acct__est--${p.estado}">${ESTADO_PEDIDO[p.estado] || p.estado}</span></header>
+        <header><b>${esc(p.codigo)}</b><span>${fecha(p.fecha)}</span>${p.puntos ? `<span class="acct__pts">+${pts(p.puntos)} pts</span>` : ""}<span class="acct__est acct__est--${p.estado}">${esc(estadoTxt(p))}</span></header>
+        ${seguimientoHTML(p)}
         <ul>${p.items.map(i => `<li>${imgItem(i)}<span><b>${esc(i.nombre)}</b>${esc(i.color)} · Talla ${esc(i.talla)} × ${i.cantidad}</span><em>${i.precio == null ? "A consultar" : money(i.precio * i.cantidad)}</em></li>`).join("")}</ul>
         <footer>${otro ? `<span>Descuento −${money(otro)}</span>` : ""}${p.cupon && p.cupon.desc ? `<span>Cupón ${esc(p.cupon.nombre)} −${money(p.cupon.desc)}</span>` : ""}${envioGratisCupon ? `<span>Envío gratis (cupón)</span>` : p.envio ? `<span>Envío ${money(p.envio)}</span>` : ""}<span>Total <b>${money(p.total)}</b>${p.consultar ? " + a consultar" : ""}</span></footer>
       </article>`;

@@ -131,7 +131,8 @@ export async function cuenta({ env, request }) {
   const [cli, peds, items, tot, pts, recs, cups] = await env.DB.batch([
     env.DB.prepare("SELECT nombre, email, foto, promos, cumple, creado FROM clientes WHERE id = ?").bind(ses.id),
     env.DB.prepare(`SELECT p.id, p.codigo, p.creado, p.estado, p.origen, p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente,
-        p.cupon_nombre, p.cupon_tipo, p.cupon_desc, (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos
+        p.cupon_nombre, p.cupon_tipo, p.cupon_desc, (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos,
+        p.procesado, p.origen_stock, p.entrega, p.entregado
       FROM pedidos p WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY p.creado DESC LIMIT 100`).bind(ses.id),
     env.DB.prepare("SELECT i.pedido_id, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY i.id").bind(ses.id),
     env.DB.prepare("SELECT COALESCE(SUM(total), 0) AS total, COUNT(*) AS n FROM pedidos WHERE cliente_id = ? AND estado = 'procede'").bind(ses.id),
@@ -156,6 +157,8 @@ export async function cuenta({ env, request }) {
       codigo: p.codigo, fecha: iso(p.creado), estado: p.estado, origen: p.origen, subtotal: p.subtotal, descuento: p.descuento, envio: p.envio, total: p.total,
       consultar: !!p.precio_pendiente, puntos: p.puntos || 0,
       cupon: p.cupon_tipo ? { nombre: p.cupon_nombre, tipo: p.cupon_tipo, desc: p.cupon_desc } : null,
+      // Seguimiento: cuándo se aprobó el pago, de dónde sale (almacén o proveedor), cómo se entrega y si ya se entregó
+      aprobado: p.estado === "procede" ? iso(p.procesado) : null, sale_de: p.origen_stock, tipo_entrega: p.entrega, entregado: iso(p.entregado),
       items: porPedido[p.id] || [],
     })),
   });

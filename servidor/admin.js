@@ -176,10 +176,11 @@ const purgarCancelados = env => env.DB.prepare(`DELETE FROM pedidos WHERE estado
 const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.procesado, a.nombre AS procesado_por, p.cliente_id,
     COALESCE(p.nombre, c.nombre) AS nombre, c.email, p.celular, p.entrega, p.distrito, p.direccion, p.referencia, p.destino, p.agencia,
     p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente, p.origen_stock, p.editado, e.nombre AS editado_por,
-    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc,
+    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
     (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados
-  FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por`;
+  FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por
+    LEFT JOIN admins d ON d.id = p.entregado_por`;
 async function conItems(env, pedidos) {
   if (!pedidos.length) return [];
   const ids = pedidos.map(p => p.id);
@@ -192,6 +193,7 @@ async function conItems(env, pedidos) {
     entrega: { tipo: p.entrega, distrito: p.distrito, direccion: p.direccion, referencia: p.referencia, destino: p.destino, agencia: p.agencia },
     subtotal: p.subtotal, descuento: p.descuento, envio: p.envio, total: p.total, consultar: !!p.precio_pendiente, origen_stock: p.origen_stock,
     editado: iso(p.editado), editado_por: p.editado_por,
+    entregado: iso(p.entregado), entregado_por: p.entregado_por, // confirmado y ya entregado (lo marca el panel)
     elimina_en: p.elimina_en ?? null, // cancelado: segundos que faltan para que se borre solo
     // Cupón: aplicado (con su descuento) o "no_disponible" si el cliente lo quiso usar pero ya no servía
     // (canje: el cliente quiso canjear sus puntos en el carrito y no se pudo)
@@ -261,6 +263,24 @@ export async function procesarPedido({ env, request, params }) {
     throw e;
   }
   if (!res[1].meta.changes) throw new ErrorHttp(409, "ya_procesado");
+  const [pedido] = await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(p.id).all()).results);
+  return json({ ok: true, pedido });
+}
+
+/* POST /api/admin/pedidos/:codigo/entregado { entregado: true | false } → marca (o desmarca) que un pedido CONFIRMADO ya se entregó.
+   El cliente lo ve en Mis pedidos. Solo pedidos confirmados; no toca el stock, los puntos ni el estado del pedido. */
+export async function marcarEntregado({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  if (typeof b.entregado !== "boolean") throw new ErrorHttp(400, "datos_invalidos");
+  // Se lee el pedido justo antes de escribir (otra persona puede estar usando el panel)
+  const p = await env.DB.prepare("SELECT id, estado FROM pedidos WHERE codigo = ?").bind(params[0]).first();
+  if (!p) throw new ErrorHttp(404, "no_existe");
+  if (p.estado !== "procede") throw new ErrorHttp(409, "solo_confirmados", { estado: p.estado });
+  const r = b.entregado
+    ? await env.DB.prepare("UPDATE pedidos SET entregado = COALESCE(entregado, datetime('now')), entregado_por = COALESCE(entregado_por, ?) WHERE id = ? AND estado = 'procede'").bind(a.id, p.id).run()
+    : await env.DB.prepare("UPDATE pedidos SET entregado = NULL, entregado_por = NULL WHERE id = ? AND estado = 'procede'").bind(p.id).run();
+  if (!r.meta.changes) throw new ErrorHttp(409, "solo_confirmados");
   const [pedido] = await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(p.id).all()).results);
   return json({ ok: true, pedido });
 }
