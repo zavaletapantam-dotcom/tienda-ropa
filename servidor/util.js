@@ -164,6 +164,28 @@ export async function topePuntos(env) {
   return n >= 1 ? n : TOPE_PUNTOS_INICIAL;
 }
 
+/* Reglas de entrega: se cambian en el panel → Pedidos › Reglas de entrega. Si nunca se cambiaron, las de siempre
+   (las mismas que trae datos.js en CONFIG, por si la página no alcanza a leer la base).
+   corte = hora de corte (aprobado antes → sale ese día) · shalomSale = hora en que sale Shalom · diasShalom = días que tarda
+   franjaDesde / franjaHasta = franja de llegada a domicilio. Horas "HH:MM" (24 horas, hora de Perú). */
+export const REGLAS_ENTREGA_INICIAL = { corte: "15:00", shalomSale: "20:00", diasShalom: 2, franjaDesde: "16:00", franjaHasta: "20:00" };
+const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+/* { reglas } si están bien, o { error } con lo que no cuadra */
+export function validarReglas(b) {
+  if (!b || typeof b !== "object") return { error: "reglas_invalidas" };
+  const r = { corte: b.corte, shalomSale: b.shalomSale, diasShalom: Number(b.diasShalom), franjaDesde: b.franjaDesde, franjaHasta: b.franjaHasta };
+  if (![r.corte, r.shalomSale, r.franjaDesde, r.franjaHasta].every(h => typeof h === "string" && HORA_RE.test(h))) return { error: "hora_invalida" };
+  if (!Number.isInteger(r.diasShalom) || r.diasShalom < 1 || r.diasShalom > 10) return { error: "dias_invalidos" };
+  if (r.corte >= r.shalomSale) return { error: "corte_tarde" }; // el corte tiene que ser antes de que salga Shalom
+  if (r.franjaDesde >= r.franjaHasta) return { error: "franja_invalida" };
+  return { reglas: r };
+}
+export async function reglasEntrega(env) {
+  const f = await env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'entrega'").first();
+  let v = null; try { v = f ? JSON.parse(f.valor) : null; } catch (_) { v = null; }
+  return (v && validarReglas({ ...REGLAS_ENTREGA_INICIAL, ...v }).reglas) || { ...REGLAS_ENTREGA_INICIAL };
+}
+
 export async function config(env) {
   const r = await env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'config'").first();
   return r ? JSON.parse(r.valor) : { envio: 10, gratisDesde: 200, packDescuento: 0.2, packPasos: 3 };

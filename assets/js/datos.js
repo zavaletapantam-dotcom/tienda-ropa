@@ -22,10 +22,13 @@ window.CONFIG = {
   entregaAlmacen: "24 horas",  // prendas con stock físico en el almacén de Chimbote (lo marca el panel)
   entregaLima: "2 días",       // prendas sin stock físico: vienen de Lima
   // Fecha estimada de entrega: se cuenta desde que se APRUEBA el pago en el panel, con la hora de Perú. Todos los días cuentan (también fines de semana y feriados).
-  corte: 15,                   // hora de corte (de 0 a 23): aprobado antes de las 3:00 p. m. → sale ese día por Shalom; desde las 3:00 p. m. → sale al día siguiente
-  shalomSale: 20,              // hora en que sale Shalom (8:00 p. m.)
+  // Estos son los valores de siempre: se cambian en el panel → Pedidos › Reglas de entrega, y lo que se guarde ahí manda.
+  // Horas "HH:MM" de 24 horas (con minutos). El texto «Entrega en 2 días» de la tienda sale de diasShalom.
+  corte: "15:00",              // hora de corte: aprobado antes de las 3:00 p. m. → sale ese día por Shalom; desde las 3:00 p. m. → sale al día siguiente
+  shalomSale: "20:00",         // hora en que sale Shalom (8:00 p. m.)
   diasShalom: 2,               // días que tarda Shalom en llegar (de Lima a Chimbote, o a la agencia del cliente en provincia)
-  franja: "entre 4 y 8 p. m.", // hora de llegada a domicilio de lo que viaja por Shalom
+  franjaDesde: "16:00",        // franja de llegada a domicilio de lo que viaja por Shalom: desde…
+  franjaHasta: "20:00",        // …hasta (entre 4 y 8 p. m.)
   // Las prendas con stock físico a domicilio llegan en 24 horas desde que se aprueba el pago (entregaAlmacen)
   recojoActivo: false,       // recojo en tienda: false = por ahora no se ofrece (para volver a ofrecerlo, cambiar a true)
   recojo: "Urb. Luis Felipe De Las Casas, Mz. D Lt. 09, Bellamar, Nuevo Chimbote",   // dirección de la tienda para recojo
@@ -413,21 +416,38 @@ window.SIZE_GUIDE = {
   shoes: { head: ["Talla", "Largo del pie"], rows: [["39", "25.0"], ["40", "25.7"], ["41", "26.4"], ["42", "27.0"], ["43", "27.7"]] },
 };
 
-/* Fecha estimada de entrega (la usan la tienda y el panel). Las reglas están en CONFIG (corte, shalomSale, diasShalom, franja):
+/* Fecha estimada de entrega (la usan la tienda y el panel). Las reglas están en CONFIG y las cambia el panel:
    aquí solo se calculan, no hace falta editar nada.
    desde = cuándo se aprobó el pago (o "ahora" en el carrito) · tipo = "almacen" (stock físico) o "proveedor" (lo envía EZ desde Lima)
-   envio = "domicilio" | "provincia" | "recojo". La hora es siempre la de Perú (UTC−5, sin cambio de horario), esté donde esté el cliente.
+   envio = "domicilio" | "provincia" | "recojo" · reglas = las que guardó el pedido al aprobarse (si no, las vigentes de CONFIG).
+   La hora es siempre la de Perú (UTC−5, sin cambio de horario), esté donde esté el cliente.
    - Stock físico a domicilio: llega a más tardar 24 horas después de aprobado el pago.
    - Lo demás viaja por Shalom: si se aprueba antes de la hora de corte sale ese día; si no, al día siguiente. Llega diasShalom días después.
    Devuelve { rapido, aprobado, hasta } (24 horas) o { rapido: false, aprobado, sale, llega, franja } (Shalom) como fechas reales. */
-window.fechaEntrega = function (desde, tipo, envio) {
-  var C = window.CONFIG, H = 36e5, DIA = 24 * H, PE = 5 * H;
+window.minutosHora = function (h) { // "15:30" → 930 (también acepta 15 → 900)
+  if (typeof h === "number") return h * 60;
+  var p = String(h || "").split(":");
+  return (+p[0] || 0) * 60 + (+p[1] || 0);
+};
+window.horaTexto = function (h) { // "15:00" → "3:00 p. m." · "09:30" → "9:30 a. m."
+  var m = window.minutosHora(h), hh = Math.floor(m / 60), mm = m % 60;
+  return (hh % 12 || 12) + ":" + (mm < 10 ? "0" : "") + mm + " " + (hh < 12 ? "a. m." : "p. m.");
+};
+window.franjaTexto = function (desde, hasta) { // "16:00", "20:00" → "entre 4 y 8 p. m."
+  var corto = function (h) { var m = window.minutosHora(h), hh = Math.floor(m / 60), mm = m % 60; return (hh % 12 || 12) + (mm ? ":" + (mm < 10 ? "0" : "") + mm : ""); };
+  var per = function (h) { return window.minutosHora(h) < 720 ? "a. m." : "p. m."; };
+  return per(desde) === per(hasta) ? "entre " + corto(desde) + " y " + corto(hasta) + " " + per(hasta)
+    : "entre " + corto(desde) + " " + per(desde) + " y " + corto(hasta) + " " + per(hasta);
+};
+window.fechaEntrega = function (desde, tipo, envio, reglas) {
+  var C = window.CONFIG, R = reglas || C, H = 36e5, MIN = 6e4, DIA = 24 * H, PE = 5 * H;
   var t = new Date(desde).getTime();
   if (!isFinite(t)) return null;
   if (tipo === "almacen" && envio !== "provincia") return { rapido: true, aprobado: new Date(t), hasta: new Date(t + DIA) };
+  var corte = R.corte != null ? R.corte : C.corte, sale = R.shalomSale != null ? R.shalomSale : C.shalomSale, dias = +(R.diasShalom || C.diasShalom);
   var pe = new Date(t - PE); // reloj de Perú
   var hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + PE; // 00:00 de hoy en Perú
-  var sale = hoy + (pe.getUTCHours() >= C.corte ? DIA : 0);
-  return { rapido: false, aprobado: new Date(t), sale: new Date(sale + C.shalomSale * H), llega: new Date(sale + C.diasShalom * DIA),
-    franja: envio === "provincia" ? "" : C.franja };
+  var diaSale = hoy + (pe.getUTCHours() * 60 + pe.getUTCMinutes() >= window.minutosHora(corte) ? DIA : 0);
+  return { rapido: false, aprobado: new Date(t), sale: new Date(diaSale + window.minutosHora(sale) * MIN), llega: new Date(diaSale + dias * DIA),
+    franja: envio === "provincia" ? "" : window.franjaTexto(R.franjaDesde || C.franjaDesde, R.franjaHasta || C.franjaHasta) };
 };

@@ -4,6 +4,7 @@
 import {
   ErrorHttp, json, leerJson, texto, cifrarClave, verificarClave, sha256, crearSesion, leerSesion, cerrarSesion,
   limitar, ipDe, ctxStock, ctxFin, iso, cookie, borrarCookie, COOKIE, config, cumpleValido, efectoCupon, topePuntos,
+  reglasEntrega, validarReglas,
 } from "./util.js";
 
 const HORAS_SESION = 12;
@@ -176,11 +177,12 @@ const purgarCancelados = env => env.DB.prepare(`DELETE FROM pedidos WHERE estado
 const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.procesado, a.nombre AS procesado_por, p.cliente_id,
     COALESCE(p.nombre, c.nombre) AS nombre, c.email, p.celular, p.entrega, p.distrito, p.direccion, p.referencia, p.destino, p.agencia,
     p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente, p.origen_stock, p.editado, e.nombre AS editado_por,
-    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por,
+    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
     (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados
   FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por
     LEFT JOIN admins d ON d.id = p.entregado_por`;
+const leerReglas = t => { try { return t ? JSON.parse(t) : null; } catch (_) { return null; } };
 async function conItems(env, pedidos) {
   if (!pedidos.length) return [];
   const ids = pedidos.map(p => p.id);
@@ -194,6 +196,7 @@ async function conItems(env, pedidos) {
     subtotal: p.subtotal, descuento: p.descuento, envio: p.envio, total: p.total, consultar: !!p.precio_pendiente, origen_stock: p.origen_stock,
     editado: iso(p.editado), editado_por: p.editado_por,
     entregado: iso(p.entregado), entregado_por: p.entregado_por, // confirmado y ya entregado (lo marca el panel)
+    reglas_entrega: leerReglas(p.reglas_entrega), // reglas de entrega vigentes cuando se aprobó (null: pedidos de antes)
     elimina_en: p.elimina_en ?? null, // cancelado: segundos que faltan para que se borre solo
     // Cupón: aplicado (con su descuento) o "no_disponible" si el cliente lo quiso usar pero ya no servía
     // (canje: el cliente quiso canjear sus puntos en el carrito y no se pudo)
@@ -217,7 +220,8 @@ export async function pedidos({ env, request, url }) {
   if (q) { w.push("(p.codigo LIKE ? OR COALESCE(p.nombre, c.nombre, '') LIKE ? OR COALESCE(p.celular, '') LIKE ?)"); b.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   const filas = (await env.DB.prepare(`${PEDIDO_SQL} ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY p.creado DESC LIMIT 150`).bind(...b).all()).results;
   const [cuenta] = await env.DB.batch([env.DB.prepare("SELECT estado, COUNT(*) AS n FROM pedidos GROUP BY estado")]);
-  return json({ ok: true, pedidos: await conItems(env, filas), cuenta: Object.fromEntries(cuenta.results.map(r => [r.estado, r.n])) });
+  return json({ ok: true, pedidos: await conItems(env, filas), cuenta: Object.fromEntries(cuenta.results.map(r => [r.estado, r.n])),
+    entrega: await reglasEntrega(env) }); // reglas de entrega vigentes (para las fechas de los pedidos de antes y para cambiarlas)
 }
 
 /* POST /api/admin/pedidos/:codigo { accion: "procede" | "cancelado", origen: "almacen" | "proveedor" }
@@ -249,11 +253,13 @@ export async function procesarPedido({ env, request, params }) {
       if (faltanF.length) throw new ErrorHttp(409, "sin_stock_fisico", { faltan: faltanF });
     }
   }
+  // Al aprobar, el pedido guarda las reglas de entrega de ese momento: si después se cambian, su fecha estimada no se mueve
+  const reglas = b.accion === "procede" ? JSON.stringify(await reglasEntrega(env)) : null;
   let res;
   try {
     res = await env.DB.batch([
       ...ctxStock(env, "venta", { pedido: p.id, admin: a.id }),
-      env.DB.prepare("UPDATE pedidos SET estado = ?, origen_stock = ?, procesado = datetime('now'), procesado_por = ? WHERE id = ? AND estado = 'pendiente'").bind(b.accion, origen, a.id, p.id),
+      env.DB.prepare("UPDATE pedidos SET estado = ?, origen_stock = ?, procesado = datetime('now'), procesado_por = ?, reglas_entrega = ? WHERE id = ? AND estado = 'pendiente'").bind(b.accion, origen, a.id, reglas, p.id),
       ...ctxFin(env),
     ]);
   } catch (e) {
@@ -605,6 +611,16 @@ export async function guardarTope({ env, request }) {
     env.DB.prepare("SELECT COUNT(*) AS n FROM recompensas WHERE activa = 1 AND puntos > ?").bind(tope),
   ]);
   return json({ ok: true, tope, fuera: fuera.results[0].n });
+}
+
+/* POST /api/admin/entrega { corte, shalomSale, diasShalom, franjaDesde, franjaHasta } → cambia las reglas de entrega.
+   Valen para lo que ve la tienda desde ahora y para los pedidos que se aprueben después; los ya aprobados guardan las suyas. */
+export async function guardarEntrega({ env, request }) {
+  await adminDe(env, request);
+  const v = validarReglas(await leerJson(request));
+  if (v.error) throw new ErrorHttp(400, v.error);
+  await env.DB.prepare("INSERT INTO ajustes (clave, valor) VALUES ('entrega', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").bind(JSON.stringify(v.reglas)).run();
+  return json({ ok: true, entrega: await reglasEntrega(env) });
 }
 
 /* ---------- Libro de Reclamaciones ---------- */

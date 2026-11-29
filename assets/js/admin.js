@@ -118,6 +118,11 @@ const MSG = {
   ya_procesado: "Este pedido ya fue procesado.",
   solo_cancelados: "Solo se pueden eliminar pedidos cancelados.",
   solo_confirmados: "Solo los pedidos confirmados se pueden marcar como entregados.",
+  hora_invalida: "Escribe todas las horas completas (hora y minutos).",
+  dias_invalidos: "Los días que tarda Shalom van de 1 a 10.",
+  corte_tarde: "La hora de corte tiene que ser antes de la hora en que sale Shalom.",
+  franja_invalida: "En la franja de llegada, «desde» tiene que ser antes que «hasta».",
+  reglas_invalidas: "Revisa las reglas de entrega.",
   sin_conexion: "No hay conexión. Revisa tu internet.",
   precio_invalido: "Revisa el precio.",
   precio_antes_invalido: "El precio normal debe ser mayor que el precio final.",
@@ -561,21 +566,81 @@ const fDiaLargo = d => `${d.toLocaleDateString("es-PE", { timeZone: TZ, weekday:
 function entregaPanelHTML(p) {
   if (p.estado !== "procede") return "";
   if (p.entregado) return `<div class="ped__ent ped__ent--ok">${I.check}<span>Entregado · lo marcó ${esc(p.entregado_por || "—")} · ${fFecha(p.entregado)}</span><button class="lnk-btn" type="button" data-accion="no-entregado">Deshacer</button></div>`;
-  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio") : null;
+  // Con las reglas que guardó el pedido al aprobarse (los de antes de guardarlas usan las vigentes)
+  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio", p.reglas_entrega) : null;
   const txt = !f ? "" : f.rapido ? `a más tardar el ${fDiaLargo(f.hasta)}` : `${p.entrega.tipo === "provincia" ? `en la agencia ${esc(C.courier)}, ` : ""}el ${fDiaLargo(f.llega)}${f.franja ? `, ${f.franja}` : ""}`;
   return `<div class="ped__ent">${I.caja}<span>${txt ? `Entrega estimada: <b>${txt}</b>` : "Sin fecha estimada"}</span><button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
+}
+/* Reglas de entrega (hora de corte, salida y días de Shalom, franja a domicilio): tarjeta arriba de Pedidos y su ventana para cambiarlas.
+   Lo que se guarda vale para la tienda desde ese momento y para los pedidos que se aprueben después; los ya aprobados guardan las suyas. */
+const diasTxt = d => `${+d} ${+d === 1 ? "día" : "días"}`;
+function pintarReglas() {
+  const el = $("#pReglas"); if (!el || typeof window.horaTexto !== "function") return;
+  el.innerHTML = `<div><span>Reglas de entrega · hora de corte</span><b>${horaTexto(C.corte)}</b><em>Pago aprobado antes de esa hora: sale ese día por ${esc(C.courier)} (a las ${horaTexto(C.shalomSale)}) y llega en ${diasTxt(C.diasShalom)} (a domicilio, ${franjaTexto(C.franjaDesde, C.franjaHasta)}). Desde esa hora, un día más. Lo que está en tu almacén llega a domicilio en 24 horas.</em></div>
+    <button class="btn" type="button" id="pReglasBtn">${I.editar}Cambiar</button>`;
+  el.hidden = false;
+}
+const HORA_OK = /^([01]\d|2[0-3]):[0-5]\d$/;
+/* Mismas revisiones que el servidor: devuelve el código del error o "" si está bien */
+function errorReglas(b) {
+  if (![b.corte, b.shalomSale, b.franjaDesde, b.franjaHasta].every(h => HORA_OK.test(h || ""))) return "hora_invalida";
+  if (!Number.isInteger(b.diasShalom) || b.diasShalom < 1 || b.diasShalom > 10) return "dias_invalidos";
+  if (b.corte >= b.shalomSale) return "corte_tarde";
+  if (b.franjaDesde >= b.franjaHasta) return "franja_invalida";
+  return "";
+}
+async function cambiarReglas() {
+  let ok = false;
+  const v = k => esc(String(C[k] ?? ""));
+  const leer = d => ({ corte: $("#reC", d).value, shalomSale: $("#reS", d).value, diasShalom: +($("#reD", d).value.replace(/\D/g, "") || 0), franjaDesde: $("#reFD", d).value, franjaHasta: $("#reFH", d).value });
+  // Ejemplo con las reglas escritas: un pedido aprobado hoy un minuto antes del corte
+  const ejemplo = b => {
+    if (errorReglas(b)) return "";
+    const pe = new Date(Date.now() - 5 * 36e5), hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + 5 * 36e5;
+    const f = window.fechaEntrega(hoy + Math.max(0, minutosHora(b.corte) - 1) * 6e4, "proveedor", "domicilio", b);
+    return `Ejemplo: aprobado hoy antes de las ${horaTexto(b.corte)}, llega el ${fDiaLargo(f.llega)} (${f.franja}). Aprobado desde las ${horaTexto(b.corte)}, un día después.`;
+  };
+  await ventana({
+    titulo: "Reglas de entrega", html: `<div class="frm">
+      <p class="frm__lead">Hora de Perú. Valen para lo que ve la tienda desde ahora y para los pedidos que apruebes después: los pedidos ya aprobados mantienen su fecha.</p>
+      <div class="frm__2">
+        <div class="f"><label for="reC">Hora de corte</label><input class="inp" id="reC" type="time" step="60" value="${v("corte")}"></div>
+        <div class="f"><label for="reS">${esc(C.courier)} sale a las</label><input class="inp" id="reS" type="time" step="60" value="${v("shalomSale")}"></div>
+      </div>
+      <div class="f"><label for="reD">Días que tarda ${esc(C.courier)} en llegar</label><input class="inp" id="reD" inputmode="numeric" autocomplete="off" value="${v("diasShalom")}"></div>
+      <div class="frm__2">
+        <div class="f"><label for="reFD">Llega a domicilio desde</label><input class="inp" id="reFD" type="time" step="60" value="${v("franjaDesde")}"></div>
+        <div class="f"><label for="reFH">Hasta</label><input class="inp" id="reFH" type="time" step="60" value="${v("franjaHasta")}"></div>
+      </div>
+      <p class="frm__lead" id="reVista"></p>
+      <div class="alert alert--bad" id="reErr" hidden></div></div>`,
+    acciones: [{ t: "Volver", v: false }, { t: `${I.check}Guardar`, clase: "btn--pri", antes: async d => {
+      const b = leer(d), err = $("#reErr", d), mal = t => { err.textContent = t; err.hidden = false; return false; };
+      const e = errorReglas(b); if (e) return mal(MSG[e]);
+      try {
+        const x = await api("entrega", { method: "POST", body: b });
+        Object.assign(C, x.entrega); ok = true;
+        toast(`Reglas de entrega guardadas. Hora de corte: ${horaTexto(x.entrega.corte)}`);
+        return true;
+      } catch (x) { return mal(msg(x)); }
+    } }],
+    alAbrir: d => { const vista = () => { $("#reVista", d).textContent = ejemplo(leer(d)); $("#reErr", d).hidden = true; }; d.addEventListener("input", vista); vista(); },
+  });
+  return ok;
 }
 /* Cuenta regresiva de los cancelados (se borran solos a los 90 segundos de cancelarse) */
 const mmss = seg => `${Math.floor(Math.max(0, seg) / 60)}:${String(Math.max(0, seg) % 60).padStart(2, "0")}`;
 const listaFaltan = faltan => ((faltan || []).length ? `<ul>${faltan.map(f => `<li><span>${esc(f.nombre)} · ${esc(f.color)} · Talla ${esc(f.talla)}</span><b>Se necesitan ${f.pedido} · hay ${f.stock}</b></li>`).join("")}</ul>` : "");
 async function vPedidos(m) {
   m.innerHTML = `<header class="top"><h1>Pedidos</h1><div class="top__acts"><button class="btn" type="button" id="pExcel">${I.bajar}Descargar Excel</button><button class="btn" type="button" id="pRef">${I.ref}Actualizar</button></div></header>
+    <div class="card tope" id="pReglas" hidden></div>
     <div class="bar"><div class="tabs" id="pTabs"></div><label class="search">${I.buscar}<input class="inp" id="pQ" type="search" placeholder="Buscar código, nombre o celular" value="${esc(ped.q)}"></label></div>
     <div class="peds" id="pLista"><div class="loading">Cargando…</div></div>`;
   let lista = [], t;
   const cargar = async () => {
     const r = await api(`pedidos?estado=${ped.estado}&q=${encodeURIComponent(ped.q)}`);
     lista = r.pedidos;
+    if (r.entrega) { Object.assign(C, r.entrega); pintarReglas(); } // reglas de entrega vigentes (las cambia el botón «Cambiar»)
     const n = { ...r.cuenta, todos: Object.values(r.cuenta).reduce((a, b) => a + b, 0) };
     $("#pTabs").innerHTML = [["pendiente", "Por confirmar"], ["procede", "Confirmados"], ["cancelado", "Cancelados"], ["todos", "Todos"]]
       .map(([k, l]) => `<button type="button" data-e="${k}" class="${ped.estado === k ? "on" : ""}">${l} <b>${n[k] || 0}</b></button>`).join("");
@@ -598,6 +663,7 @@ async function vPedidos(m) {
     if (vencido && !recargando) { recargando = true; setTimeout(() => cargar().then(badges).catch(() => {}).finally(() => (recargando = false)), 1500); }
   }, 1000);
   $("#pRef").addEventListener("click", () => cargar().then(badges).catch(e => toast(msg(e))));
+  $("#pReglas").addEventListener("click", async e => { if (e.target.closest("#pReglasBtn") && (await cambiarReglas())) cargar().catch(x => toast(msg(x))); });
   $("#pExcel").addEventListener("click", () => excelPedidos(lista));
   $("#pTabs").addEventListener("click", e => { const b = e.target.closest("[data-e]"); if (b) { ped.estado = b.dataset.e; cargar().catch(x => toast(msg(x))); } });
   $("#pQ").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { ped.q = e.target.value.trim(); cargar().catch(x => toast(msg(x))); }, 300); });

@@ -96,7 +96,8 @@ const colorLibre = (p, color) => p.sizes.some(t => tallaLibre(p, t, color));
    Si se piden más unidades de las que hay en físico, el pedido llega en dos entregas y el segundo envío no tiene costo adicional. */
 const fisicoDe = (p, color, talla) => +((p.fisico && p.fisico[color] && p.fisico[color][talla]) || 0);
 const reparto = (p, color, talla, cant = 1) => { const rap = Math.min(cant, fisicoDe(p, color, talla)); return { rap, lima: cant - rap }; };
-const plazoRap = () => C.entregaAlmacen || "24 horas", plazoLima = () => C.entregaLima || "2 días";
+// «2 días» sale de los días que tarda Shalom (reglas de entrega del panel)
+const plazoRap = () => C.entregaAlmacen || "24 horas", plazoLima = () => (+C.diasShalom ? `${+C.diasShalom} ${+C.diasShalom === 1 ? "día" : "días"}` : C.entregaLima || "2 días");
 const corto = t => t.replace(/ horas?$/, "h"); // "24 horas" → "24h"
 const prendas = n => `${n} ${n === 1 ? "prenda" : "prendas"}`;
 const tallaAria = (p, color, s) => `Talla ${s}, entrega en ${fisicoDe(p, color, s) > 0 ? corto(plazoRap()) : plazoLima()}`;
@@ -124,8 +125,8 @@ function entregaMsg(p, color, talla, cant = 1, envio) {
 /* ---------- Fecha estimada de entrega (reglas en CONFIG; el cálculo es fechaEntrega, en datos.js) ---------- */
 const fmtPE = o => new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", ...o });
 const diaPE = x => Math.floor((new Date(x).getTime() - 5 * 36e5) / 864e5); // número de día en Perú (para saber si es hoy, mañana…)
-const horaPE = () => new Date(Date.now() - 5 * 36e5).getUTCHours();
-const horaTxt = h => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`; // 15 → "3:00 p. m."
+const minPE = () => { const d = new Date(Date.now() - 5 * 36e5); return d.getUTCHours() * 60 + d.getUTCMinutes(); }; // minutos de hoy en Perú
+const horaTxt = h => horaTexto(h); // "15:00" → "3:00 p. m." (horaTexto está en datos.js)
 /* "hoy, lunes 30 de noviembre" · "mañana, martes 1 de diciembre" · "ayer, …" · "el miércoles 2 de diciembre" */
 function diaTxt(d) {
   const nom = `${fmtPE({ weekday: "long" }).format(d)} ${fmtPE({ day: "numeric", month: "long" }).format(d)}`, n = diaPE(d) - diaPE(Date.now());
@@ -142,7 +143,7 @@ function fechaCarrito(envio) {
   const ahora = new Date(), env = envio || "domicilio", g = []; // g = [prendas, cuándo llega, ¿24 horas sin hora de corte?]
   if (en.rap) { const f = fechaEntrega(ahora, "almacen", env); g.push([en.rap, llegaTxt(f, env), f.rapido]); }
   if (en.lima) { const f = fechaEntrega(ahora, "proveedor", env); g.push([en.lima, llegaTxt(f, env), f.rapido]); }
-  const conCorte = g.some(x => !x[2]), antes = horaPE() < C.corte, dos = g.length === 2 && g[0][1] !== g[1][1];
+  const conCorte = g.some(x => !x[2]), antes = minPE() < minutosHora(C.corte), dos = g.length === 2 && g[0][1] !== g[1][1];
   const si = conCorte && antes ? `Si tu pago se aprueba hoy antes de las ${horaTxt(C.corte)}` : "Si tu pago se aprueba hoy";
   // Pasada la hora de corte, lo que sale por Shalom se va un día después
   const despues = !(conCorte && antes) ? "" : dos && g[0][2] ? " Si se aprueba después, la segunda entrega llega un día más tarde." : " Si se aprueba después, llega un día más tarde.";
@@ -176,7 +177,7 @@ async function cargarVivo() {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
   try {
     const r = await fetch("/api/inicio", { cache: "no-store", credentials: "same-origin", signal: ctl.signal });
-    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; }
+    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; if (j.e) Object.assign(C, j.e); } // e = reglas de entrega del panel
   } catch (_) {} finally { clearTimeout(t); }
 }
 /* Código de pedido (MS + 6 letras/números sin 0, O, 1 ni I): va en el mensaje de WhatsApp y en el panel */
@@ -530,7 +531,9 @@ function fillConfig() {
   const v = {
     store: C.store, email: C.email, city: C.city, hours: C.hours, whatsapp: waPretty(), tagline: C.tagline,
     titular: C.titular, ruc: C.ruc, domicilioLegal: C.domicilioLegal,
-    envio: money(C.envio), envioGratisDesde: money(C.envioGratisDesde), entrega: C.entrega, pagos: PAGOS, recojo: C.recojo ? C.recojo + (C.recojoRef ? ` (${C.recojoRef})` : "") : "Dirección por confirmar",
+    envio: money(C.envio), envioGratisDesde: money(C.envioGratisDesde), entrega: `${plazoRap()} o ${plazoLima()}`, pagos: PAGOS,
+    // Reglas de entrega del panel (Términos): hora de corte, días de Shalom y franja a domicilio
+    corte: horaTexto(C.corte), diasShalom: plazoLima(), franja: franjaTexto(C.franjaDesde, C.franjaHasta), recojo: C.recojo ? C.recojo + (C.recojoRef ? ` (${C.recojoRef})` : "") : "Dirección por confirmar",
     diasCambio: C.diasCambio,
     packDiscount: Math.round(PACK.discount * 100) + "%",
   };
@@ -2077,7 +2080,8 @@ const ESTADO_PEDIDO = { pendiente: "En confirmación", procede: "Confirmado", ca
    «Entregado» solo aparece cuando el panel lo marca. Stock físico a domicilio (24 horas) no pasa por «En traslado». */
 function seguimiento(p) {
   if (p.estado !== "procede" || typeof fechaEntrega !== "function") return null;
-  const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env) : null;
+  // p.reglas = reglas de entrega que guardó el pedido al aprobarse (si cambian después, su fecha no se mueve)
+  const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env, p.reglas) : null;
   const pasos = f && f.rapido ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
   const i = p.entregado ? pasos.length - 1 : !f || f.rapido || Date.now() < f.sale.getTime() ? 1 : 2;
   const nota = p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.`

@@ -33,6 +33,7 @@ const RUTAS = [
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/editar$/, admin.editarPedido],
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/eliminar$/, admin.eliminarPedido],
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/entregado$/, admin.marcarEntregado],
+  ["POST", /^\/api\/admin\/entrega$/, admin.guardarEntrega],
   ["GET", "/api/admin/inventario", admin.inventario],
   ["POST", "/api/admin/stock", admin.guardarStock],
   ["POST", "/api/admin/colores", admin.colorVisible],
