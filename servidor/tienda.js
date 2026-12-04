@@ -11,8 +11,8 @@ const r2 = n => Math.round(n * 100) / 100;
 export async function inicio({ env, request }) {
   const [cat, cliente, e] = await Promise.all([catalogo(env), clienteActual(env, request), reglasEntrega(env)]);
   const s = { google: googleListo(env), cliente };
-  // e = reglas de entrega vigentes (hora de corte, Shalom, franja): las cambia el panel
-  return json(`{"c":${cat},"s":${JSON.stringify(s)},"e":${JSON.stringify(e)}}`);
+  // e = reglas de entrega vigentes con los feriados cercanos (las cambia el panel) · t = hora del servidor (las fechas no dependen del reloj del celular)
+  return json(`{"c":${cat},"s":${JSON.stringify(s)},"e":${JSON.stringify(e)},"t":${Date.now()}}`);
 }
 
 async function clienteActual(env, request) {

@@ -77,6 +77,7 @@ const I = {
   print: svg('<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><path d="M7 14h10v7H7z"/>'),
   wa: svg('<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12Z"/>'),
   mayorista: svg('<rect x="2.5" y="13" width="8.5" height="8" rx="1"/><rect x="13" y="13" width="8.5" height="8" rx="1"/><rect x="7.75" y="3" width="8.5" height="8" rx="1"/>'),
+  entregas: svg('<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>'),
   caja: svg('<path d="M2 6h12v11H2zM14 10h4l4 4v3h-8"/><circle cx="6" cy="18.5" r="1.8"/><circle cx="18" cy="18.5" r="1.8"/>'),
   entrada: svg('<path d="M12 3v11M7.5 9.5 12 14l4.5-4.5"/><path d="M4 14v6h16v-6"/>'),
   salida: svg('<path d="M12 14V3M7.5 7.5 12 3l4.5 4.5"/><path d="M4 14v6h16v-6"/>'),
@@ -119,10 +120,15 @@ const MSG = {
   solo_cancelados: "Solo se pueden eliminar pedidos cancelados.",
   solo_confirmados: "Solo los pedidos confirmados se pueden marcar como entregados.",
   hora_invalida: "Escribe todas las horas completas (hora y minutos).",
-  dias_invalidos: "Los días que tarda Shalom van de 1 a 10.",
-  corte_tarde: "La hora de corte tiene que ser antes de la hora en que sale Shalom.",
-  franja_invalida: "En la franja de llegada, «desde» tiene que ser antes que «hasta».",
+  dias_invalidos: "Los días de Shalom (a Nuevo Chimbote y a provincia) van de 1 a 10.",
+  semana_invalida: "Marca al menos un día en cada lista de días.",
+  reparto_invalido: "En el reparto, «desde» tiene que ser antes que «hasta».",
+  cierre_invalido: "La hora de compra para hoy tiene que ser antes del cierre.",
+  ezzeta_invalido: "El orden tiene que ser: corte de EZZETA, luego entrega a Shalom y luego salida de Shalom.",
+  llegada_invalida: "En la llegada a Nuevo Chimbote, «desde» tiene que ser antes que «hasta».",
   reglas_invalidas: "Revisa las reglas de entrega.",
+  fecha_invalida: "Elige una fecha válida.",
+  falta_nombre: "Escribe el nombre del feriado o cierre.",
   sin_conexion: "No hay conexión. Revisa tu internet.",
   precio_invalido: "Revisa el precio.",
   precio_antes_invalido: "El precio normal debe ser mayor que el precio final.",
@@ -266,7 +272,7 @@ async function pantallaActivar(token) {
 /* =========================================================
    ESTRUCTURA Y NAVEGACIÓN
    ========================================================= */
-const SECCIONES = [["resumen", "Resumen"], ["pedidos", "Pedidos"], ["mayorista", "Mayorista"], ["stock", "Stock"], ["productos", "Productos"], ["clientes", "Clientes"], ["recompensas", "Recompensas"], ["reclamos", "Reclamos"]];
+const SECCIONES = [["resumen", "Resumen"], ["pedidos", "Pedidos"], ["entregas", "Entregas"], ["mayorista", "Mayorista"], ["stock", "Stock"], ["productos", "Productos"], ["clientes", "Clientes"], ["recompensas", "Recompensas"], ["reclamos", "Reclamos"]];
 let actual = "", sucio = null, badgeT;
 function armar() {
   actual = "";
@@ -566,68 +572,174 @@ const fDiaLargo = d => `${d.toLocaleDateString("es-PE", { timeZone: TZ, weekday:
 function entregaPanelHTML(p) {
   if (p.estado !== "procede") return "";
   if (p.entregado) return `<div class="ped__ent ped__ent--ok">${I.check}<span>Entregado · lo marcó ${esc(p.entregado_por || "—")} · ${fFecha(p.entregado)}</span><button class="lnk-btn" type="button" data-accion="no-entregado">Deshacer</button></div>`;
-  // Con las reglas que guardó el pedido al aprobarse (los de antes de guardarlas usan las vigentes)
-  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio", p.reglas_entrega) : null;
-  const txt = !f ? "" : f.rapido ? `a más tardar el ${fDiaLargo(f.hasta)}` : `${p.entrega.tipo === "provincia" ? `en la agencia ${esc(C.courier)}, ` : ""}el ${fDiaLargo(f.llega)}${f.franja ? `, ${f.franja}` : ""}`;
+  // Con las reglas que guardó el pedido al aprobarse (null = aprobado antes de que se guardaran: fórmula anterior)
+  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio", p.reglas_entrega || null) : null;
+  const txt = !f ? "" : f.limite ? `a más tardar el ${fDiaLargo(f.dia)}` : `${p.entrega.tipo === "provincia" ? `en la agencia ${esc(C.courier)}, ` : ""}el ${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}`;
   return `<div class="ped__ent">${I.caja}<span>${txt ? `Entrega estimada: <b>${txt}</b>` : "Sin fecha estimada"}</span><button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
 }
-/* Reglas de entrega (hora de corte, salida y días de Shalom, franja a domicilio): tarjeta arriba de Pedidos y su ventana para cambiarlas.
-   Lo que se guarda vale para la tienda desde ese momento y para los pedidos que se aprueben después; los ya aprobados guardan las suyas. */
+/* Resumen de las reglas de entrega arriba de Pedidos (se cambian en la sección Entregas) */
 const diasTxt = d => `${+d} ${+d === 1 ? "día" : "días"}`;
 function pintarReglas() {
-  const el = $("#pReglas"); if (!el || typeof window.horaTexto !== "function") return;
-  el.innerHTML = `<div><span>Reglas de entrega · hora de corte</span><b>${horaTexto(C.corte)}</b><em>Pago aprobado antes de esa hora: sale ese día por ${esc(C.courier)} (a las ${horaTexto(C.shalomSale)}) y llega en ${diasTxt(C.diasShalom)} (a domicilio, ${franjaTexto(C.franjaDesde, C.franjaHasta)}). Desde esa hora, un día más. Lo que está en tu almacén llega a domicilio en 24 horas.</em></div>
-    <button class="btn" type="button" id="pReglasBtn">${I.editar}Cambiar</button>`;
+  const el = $("#pReglas"), R = C.reglas; if (!el || !R || typeof window.horaTexto !== "function") return;
+  el.innerHTML = `<div><span>Reglas de entrega</span><b>Reparto ${franjaTexto(R.repartoDesde, R.repartoHasta)}</b><em>Stock en tienda: aprobado antes de las ${horaTexto(R.corteLocal)}, se entrega hoy; si no, mañana. Por pedido: corte de EZZETA a las ${horaTexto(R.corte)}, llega en ${diasTxt(R.diasTransito)} y se entrega ese día si se puede recoger. Provincia: ${diasTxt(R.diasProvincia)} hasta la agencia.</em></div>
+    <a class="btn" href="#entregas">${I.editar}Cambiar</a>`;
   el.hidden = false;
 }
+
+/* =========================================================
+   ENTREGAS: reglas (especificación V2.1), feriados y cierres, historial de cambios.
+   Lo que se guarda vale para la tienda desde ese momento y para los pedidos que se aprueben después;
+   los ya aprobados guardan las suyas (su fecha no se mueve).
+   ========================================================= */
 const HORA_OK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DIAS_SEM = [[1, "Lun"], [2, "Mar"], [3, "Mié"], [4, "Jue"], [5, "Vie"], [6, "Sáb"], [0, "Dom"]];
+const CAMPO_REGLA = {
+  repartoDesde: "Reparto desde", repartoHasta: "Reparto hasta", corteLocal: "Stock en tienda: compra para hoy hasta", cierre: "Cierre (desde aquí, mañana)",
+  repartoDias: "Días de reparto", corte: "Corte de EZZETA", ezzetaDias: "Días que EZZETA despacha", remision: "EZZETA entrega a Shalom",
+  shalomSale: "Shalom sale de Lima", diasTransito: "Días hasta Nuevo Chimbote", llegaDesde: "Llega desde", llegaHasta: "Llega hasta",
+  shalomDias: "Días que Shalom deja recoger", diasProvincia: "Días a provincia",
+};
+const diasSemTxt = d => DIAS_SEM.filter(([n]) => (d || []).includes(n)).map(([, t]) => t).join(", ") || "ninguno";
+const valorRegla = (k, v) => (Array.isArray(v) ? diasSemTxt(v) : HORA_OK.test(v || "") ? horaTexto(v) : v);
 /* Mismas revisiones que el servidor: devuelve el código del error o "" si está bien */
-function errorReglas(b) {
-  if (![b.corte, b.shalomSale, b.franjaDesde, b.franjaHasta].every(h => HORA_OK.test(h || ""))) return "hora_invalida";
-  if (!Number.isInteger(b.diasShalom) || b.diasShalom < 1 || b.diasShalom > 10) return "dias_invalidos";
-  if (b.corte >= b.shalomSale) return "corte_tarde";
-  if (b.franjaDesde >= b.franjaHasta) return "franja_invalida";
+function errorReglas(r) {
+  const horas = ["repartoDesde", "repartoHasta", "corteLocal", "cierre", "corte", "remision", "shalomSale", "llegaDesde", "llegaHasta"];
+  if (!horas.every(k => HORA_OK.test(r[k] || ""))) return "hora_invalida";
+  if (!["repartoDias", "ezzetaDias", "shalomDias"].every(k => Array.isArray(r[k]) && r[k].length)) return "semana_invalida";
+  if (!["diasTransito", "diasProvincia"].every(k => Number.isInteger(r[k]) && r[k] >= 1 && r[k] <= 10)) return "dias_invalidos";
+  if (r.repartoDesde >= r.repartoHasta) return "reparto_invalido";
+  if (r.corteLocal >= r.cierre) return "cierre_invalido";
+  if (!(r.corte < r.remision && r.remision <= r.shalomSale)) return "ezzeta_invalido";
+  if (r.llegaDesde >= r.llegaHasta) return "llegada_invalida";
   return "";
 }
-async function cambiarReglas() {
-  let ok = false;
-  const v = k => esc(String(C[k] ?? ""));
-  const leer = d => ({ corte: $("#reC", d).value, shalomSale: $("#reS", d).value, diasShalom: +($("#reD", d).value.replace(/\D/g, "") || 0), franjaDesde: $("#reFD", d).value, franjaHasta: $("#reFH", d).value });
-  // Ejemplo con las reglas escritas: un pedido aprobado hoy un minuto antes del corte
-  const ejemplo = b => {
-    if (errorReglas(b)) return "";
-    const pe = new Date(Date.now() - 5 * 36e5), hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + 5 * 36e5;
-    const f = window.fechaEntrega(hoy + Math.max(0, minutosHora(b.corte) - 1) * 6e4, "proveedor", "domicilio", b);
-    return `Ejemplo: aprobado hoy antes de las ${horaTexto(b.corte)}, llega el ${fDiaLargo(f.llega)} (${f.franja}). Aprobado desde las ${horaTexto(b.corte)}, un día después.`;
+async function vEntregas(m) {
+  const d = await api("entregas");
+  const R0 = { ...C.reglas, ...d.reglas };
+  const hora = (k, t, nota = "") => `<div class="f"><label for="e_${k}">${t}</label><input class="inp" id="e_${k}" data-k="${k}" type="time" step="60" value="${esc(R0[k])}">${nota ? `<small class="f__nota">${nota}</small>` : ""}</div>`;
+  const num = (k, t) => `<div class="f"><label for="e_${k}">${t}</label><input class="inp" id="e_${k}" data-k="${k}" inputmode="numeric" autocomplete="off" value="${esc(String(R0[k]))}"></div>`;
+  const dias = (k, t) => `<div class="f"><span class="f__t">${t}</span><div class="dias" data-dias="${k}">${DIAS_SEM.map(([n, s]) => `<label class="chk"><input type="checkbox" value="${n}"${R0[k].includes(n) ? " checked" : ""}>${s}</label>`).join("")}</div></div>`;
+  m.innerHTML = `<header class="top"><h1>Entregas</h1></header>
+    <p class="top__sub">Con estas reglas la tienda calcula el día de entrega que ve el cliente (hora de Perú), contando desde que apruebas el pago. Al guardar, valen para la tienda desde ese momento y para los pedidos que apruebes después: los pedidos ya aprobados mantienen su fecha.</p>
+    <form class="card ent" id="eForm" novalidate>
+      <h2 class="ent__h">Reparto a domicilio <small>Chimbote y Nuevo Chimbote</small></h2>
+      <div class="frm__2">${hora("repartoDesde", "Reparto desde")}${hora("repartoHasta", "Hasta")}</div>
+      <div class="frm__2">${hora("corteLocal", "Stock en tienda: aprobado antes de esta hora, se entrega hoy")}${hora("cierre", "Cierre: hasta esta hora se puede pedir «hoy» por WhatsApp")}</div>
+      ${dias("repartoDias", "Días que MAISON reparte")}
+      <h2 class="ent__h">Por pedido <small>EZZETA, Lima</small></h2>
+      <div class="frm__2">${hora("corte", "Hora de corte: aprobado antes, se prepara ese día")}${hora("remision", "EZZETA entrega a Shalom")}</div>
+      ${dias("ezzetaDias", "Días que EZZETA prepara y despacha")}
+      <h2 class="ent__h">Shalom</h2>
+      <div class="frm__2">${hora("shalomSale", "Sale de Lima")}${num("diasTransito", "Días hasta Nuevo Chimbote")}</div>
+      <div class="frm__2">${hora("llegaDesde", "Llega a Nuevo Chimbote desde")}${hora("llegaHasta", "Hasta")}</div>
+      ${dias("shalomDias", "Días que Shalom Nuevo Chimbote deja recoger por la tarde")}
+      ${num("diasProvincia", "Provincia: días hasta la agencia Shalom del cliente")}
+      <div class="ent__vista" id="eVista" aria-live="polite"></div>
+      <div class="f"><label for="eMotivo">Motivo del cambio</label><input class="inp" id="eMotivo" maxlength="200" autocomplete="off" placeholder="Ej. EZZETA cambió su horario de corte"></div>
+      <div class="alert alert--bad" id="eErr" hidden></div>
+      <div class="ent__acts"><button class="btn" type="button" id="eDeshacer" disabled>Deshacer cambios</button><button class="btn btn--pri" type="submit" id="eGuardar" disabled>${I.check}Guardar reglas</button></div>
+    </form>
+    <section class="card ent">
+      <div class="ent__fila"><h2 class="ent__h">Feriados y cierres</h2><button class="btn btn--sm" type="button" id="fNuevo">${I.mas}Agregar</button></div>
+      <p class="bar__nota">Cada fecha manda sobre su día de la semana. EZZETA: si despacha desde Lima · Shalom: si se puede recoger por la tarde (en feriado cierra a mediodía) · Reparto: si MAISON entrega ese día.</p>
+      <div class="wrap-tbl">${d.feriados.length ? `<table class="tbl"><thead><tr><th>Fecha</th><th>Nombre</th><th>EZZETA despacha</th><th>Shalom recoge</th><th>MAISON reparte</th><th></th></tr></thead><tbody>
+        ${d.feriados.map(f => `<tr data-f="${f.fecha}"><td data-l="Fecha"><b>${fDiaLargo(new Date(f.fecha + "T17:00:00Z"))}</b><br><small>${f.fecha.slice(0, 4)}</small></td><td data-l="Nombre">${esc(f.nombre)}</td>
+          ${["ezzeta", "shalom", "reparto"].map(c => `<td data-l="${{ ezzeta: "EZZETA despacha", shalom: "Shalom recoge", reparto: "MAISON reparte" }[c]}"><label class="sw"><input type="checkbox" data-fc="${c}"${f[c] ? " checked" : ""} aria-label="${c} el ${f.fecha}"><b aria-hidden="true"></b></label></td>`).join("")}
+          <td><button class="btn btn--sm" type="button" data-fedit>${I.editar}Editar</button> <button class="btn btn--sm btn--bad" type="button" data-fdel>${I.x}Quitar</button></td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty"><b>No hay feriados cargados</b>Agrega los feriados y cierres excepcionales con «Agregar».</div>`}</div>
+    </section>
+    <section class="card ent">
+      <h2 class="ent__h">Historial de cambios</h2>
+      ${d.historial.length ? `<ul class="ent__his">${d.historial.map(h => `<li><b>${fFecha(h.fecha)} · ${esc(h.admin || "—")}</b><span>${esc(h.motivo)}</span>${h.antes && h.despues && !h.despues.feriado && !(h.antes || {}).feriado
+        ? `<small>${Object.keys(CAMPO_REGLA).filter(k => JSON.stringify(h.antes[k]) !== JSON.stringify(h.despues[k])).map(k => `${CAMPO_REGLA[k]}: ${esc(String(valorRegla(k, h.antes[k])))} → ${esc(String(valorRegla(k, h.despues[k])))}`).join(" · ") || "Sin cambios en los valores"}</small>` : ""}</li>`).join("")}</ul>`
+        : `<p class="bar__nota">Todavía no hay cambios. Cada vez que se guarden las reglas o se cambie un feriado, queda aquí quién, cuándo, el motivo y los valores de antes y después.</p>`}
+    </section>`;
+  const form = $("#eForm");
+  const leer = () => {
+    const r = { v: 2 };
+    $$("[data-k]", form).forEach(i => { r[i.dataset.k] = i.type === "time" ? i.value : +(i.value.replace(/\D/g, "") || 0); });
+    $$("[data-dias]", form).forEach(g => { r[g.dataset.dias] = $$("input:checked", g).map(i => +i.value).sort((a, b) => a - b); });
+    return r;
   };
+  const base = JSON.stringify(leer());
+  const cambio = () => JSON.stringify(leer()) !== base;
+  sucio = cambio;
+  // Vista previa: qué día vería el cliente con estas reglas
+  const vista = () => {
+    const r = leer(), e = errorReglas(r), v = $("#eVista");
+    $("#eGuardar").disabled = !cambio() || !!e; $("#eDeshacer").disabled = !cambio(); $("#eErr").hidden = true;
+    if (e) { v.innerHTML = `<p class="neg">${esc(MSG[e])}</p>`; return; }
+    const R = { ...r, feriados: C.reglas.feriados || [] };
+    const pe = new Date(Date.now() - 5 * 36e5), hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + 5 * 36e5;
+    const a = (h, tipo, envio = "domicilio") => { const f = window.fechaEntrega(hoy + minutosHora(h) * 6e4, tipo, envio, R); return `el ${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}`; };
+    // Un minuto antes de una hora: "16:00" → "15:59"
+    const ant = h => { const x = Math.max(0, minutosHora(h) - 1); return `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`; };
+    v.innerHTML = `<b>Vista previa con estas reglas (pagos aprobados hoy)</b><ul>
+      <li>Stock en tienda, aprobado a las ${horaTexto(ant(r.corteLocal))}: ${a(ant(r.corteLocal), "almacen")}</li>
+      <li>Stock en tienda, aprobado a las ${horaTexto(r.corteLocal)}: ${a(r.corteLocal, "almacen")} (hoy solo coordinando por WhatsApp hasta las ${horaTexto(r.cierre)})</li>
+      <li>Por pedido, aprobado a las ${horaTexto(ant(r.corte))}: ${a(ant(r.corte), "proveedor")}</li>
+      <li>Por pedido, aprobado a las ${horaTexto(r.corte)}: ${a(r.corte, "proveedor")}</li>
+      <li>Provincia, aprobado a las ${horaTexto(ant(r.corte))}: llega a la agencia ${a(ant(r.corte), "proveedor", "provincia")}</li></ul>`;
+  };
+  form.addEventListener("input", vista); form.addEventListener("change", vista); vista();
+  $("#eDeshacer").addEventListener("click", () => vEntregas(m).catch(x => toast(msg(x))));
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const r = leer(), err = $("#eErr"), mal = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+    const code = errorReglas(r); if (code) return mal(MSG[code]);
+    const motivo = $("#eMotivo").value.trim();
+    if (motivo.length < 3) { $("#eMotivo").focus(); return mal("Escribe el motivo del cambio (queda en el historial)."); }
+    $("#eGuardar").disabled = true;
+    try {
+      const x = await api("entrega", { method: "POST", body: { reglas: r, motivo } });
+      C.reglas = { ...C.reglas, ...x.reglas }; sucio = null;
+      toast("Reglas de entrega guardadas. Ya las usa la tienda.");
+      vEntregas(m).catch(y => toast(msg(y)));
+    } catch (x) { mal(msg(x)); $("#eGuardar").disabled = false; }
+  });
+  // Feriados: interruptores (se guardan al tocarlos), editar, quitar y agregar
+  const fila = el => d.feriados.find(f => f.fecha === el.closest("tr").dataset.f);
+  const recargar = () => vEntregas(m).catch(x => toast(msg(x)));
+  m.querySelector(".tbl")?.addEventListener("change", async e => {
+    const sw = e.target.closest("[data-fc]"); if (!sw) return;
+    const f = fila(sw); sw.disabled = true;
+    try { await api("feriados", { method: "POST", body: { ...f, [sw.dataset.fc]: sw.checked } }); toast(`${f.nombre}: cambio guardado.`); }
+    catch (x) { toast(msg(x)); }
+    recargar();
+  });
+  m.querySelector(".tbl")?.addEventListener("click", async e => {
+    const b = e.target.closest("[data-fedit], [data-fdel]"); if (!b) return;
+    const f = fila(b);
+    if (b.matches("[data-fedit]")) { if (await editarFeriado(f)) recargar(); return; }
+    if (!(await confirmar(`¿Quitar ${f.nombre}?`, `<p>El ${fDiaLargo(new Date(f.fecha + "T17:00:00Z"))} volverá a contar como un día normal.</p>`, "Sí, quitar", "btn--bad"))) return;
+    try { await api(`feriados/${f.fecha}/borrar`, { method: "POST" }); toast("Feriado quitado."); } catch (x) { toast(msg(x)); }
+    recargar();
+  });
+  $("#fNuevo").addEventListener("click", async () => { if (await editarFeriado(null)) recargar(); });
+}
+async function editarFeriado(f) {
+  let ok = false;
+  const v = f || { fecha: "", nombre: "", ezzeta: 0, shalom: 0, reparto: 1 };
   await ventana({
-    titulo: "Reglas de entrega", html: `<div class="frm">
-      <p class="frm__lead">Hora de Perú. Valen para lo que ve la tienda desde ahora y para los pedidos que apruebes después: los pedidos ya aprobados mantienen su fecha.</p>
-      <div class="frm__2">
-        <div class="f"><label for="reC">Hora de corte</label><input class="inp" id="reC" type="time" step="60" value="${v("corte")}"></div>
-        <div class="f"><label for="reS">${esc(C.courier)} sale a las</label><input class="inp" id="reS" type="time" step="60" value="${v("shalomSale")}"></div>
-      </div>
-      <div class="f"><label for="reD">Días que tarda ${esc(C.courier)} en llegar</label><input class="inp" id="reD" inputmode="numeric" autocomplete="off" value="${v("diasShalom")}"></div>
-      <div class="frm__2">
-        <div class="f"><label for="reFD">Llega a domicilio desde</label><input class="inp" id="reFD" type="time" step="60" value="${v("franjaDesde")}"></div>
-        <div class="f"><label for="reFH">Hasta</label><input class="inp" id="reFH" type="time" step="60" value="${v("franjaHasta")}"></div>
-      </div>
-      <p class="frm__lead" id="reVista"></p>
-      <div class="alert alert--bad" id="reErr" hidden></div></div>`,
-    acciones: [{ t: "Volver", v: false }, { t: `${I.check}Guardar`, clase: "btn--pri", antes: async d => {
-      const b = leer(d), err = $("#reErr", d), mal = t => { err.textContent = t; err.hidden = false; return false; };
-      const e = errorReglas(b); if (e) return mal(MSG[e]);
-      try {
-        const x = await api("entrega", { method: "POST", body: b });
-        Object.assign(C, x.entrega); ok = true;
-        toast(`Reglas de entrega guardadas. Hora de corte: ${horaTexto(x.entrega.corte)}`);
-        return true;
-      } catch (x) { return mal(msg(x)); }
+    titulo: f ? "Editar feriado o cierre" : "Agregar feriado o cierre", html: `<div class="frm">
+      <div class="frm__2"><div class="f"><label for="feF">Fecha</label><input class="inp" id="feF" type="date" value="${esc(v.fecha)}"${f ? " disabled" : ""}></div>
+      <div class="f"><label for="feN">Nombre</label><input class="inp" id="feN" maxlength="80" autocomplete="off" value="${esc(v.nombre)}" placeholder="Ej. Aniversario de Chimbote"></div></div>
+      <label class="chk chk--txt"><input type="checkbox" id="feE"${v.ezzeta ? " checked" : ""}><span>EZZETA despacha desde Lima ese día</span></label>
+      <label class="chk chk--txt"><input type="checkbox" id="feS"${v.shalom ? " checked" : ""}><span>Shalom Nuevo Chimbote deja recoger por la tarde</span></label>
+      <label class="chk chk--txt"><input type="checkbox" id="feR"${v.reparto ? " checked" : ""}><span>MAISON reparte a domicilio ese día</span></label>
+      <div class="alert alert--bad" id="feErr" hidden></div></div>`,
+    acciones: [{ t: "Volver", v: false }, { t: `${I.check}Guardar`, clase: "btn--pri", antes: async dd => {
+      const err = $("#feErr", dd), body = { fecha: $("#feF", dd).value, nombre: $("#feN", dd).value.trim(), ezzeta: $("#feE", dd).checked, shalom: $("#feS", dd).checked, reparto: $("#feR", dd).checked };
+      if (!body.fecha) { err.textContent = MSG.fecha_invalida; err.hidden = false; return false; }
+      if (!body.nombre) { err.textContent = MSG.falta_nombre; err.hidden = false; return false; }
+      if (!f && d0Existe(body.fecha)) { err.textContent = "Esa fecha ya está en la lista: edítala desde la tabla."; err.hidden = false; return false; }
+      try { await api("feriados", { method: "POST", body }); ok = true; toast("Feriado guardado."); return true; }
+      catch (x) { err.textContent = msg(x); err.hidden = false; return false; }
     } }],
-    alAbrir: d => { const vista = () => { $("#reVista", d).textContent = ejemplo(leer(d)); $("#reErr", d).hidden = true; }; d.addEventListener("input", vista); vista(); },
   });
   return ok;
 }
+const d0Existe = fecha => !!$(`#main tr[data-f="${fecha}"]`);
 /* Cuenta regresiva de los cancelados (se borran solos a los 90 segundos de cancelarse) */
 const mmss = seg => `${Math.floor(Math.max(0, seg) / 60)}:${String(Math.max(0, seg) % 60).padStart(2, "0")}`;
 const listaFaltan = faltan => ((faltan || []).length ? `<ul>${faltan.map(f => `<li><span>${esc(f.nombre)} · ${esc(f.color)} · Talla ${esc(f.talla)}</span><b>Se necesitan ${f.pedido} · hay ${f.stock}</b></li>`).join("")}</ul>` : "");
@@ -640,7 +752,7 @@ async function vPedidos(m) {
   const cargar = async () => {
     const r = await api(`pedidos?estado=${ped.estado}&q=${encodeURIComponent(ped.q)}`);
     lista = r.pedidos;
-    if (r.entrega) { Object.assign(C, r.entrega); pintarReglas(); } // reglas de entrega vigentes (las cambia el botón «Cambiar»)
+    if (r.entrega) { C.reglas = { ...C.reglas, ...r.entrega }; pintarReglas(); } // reglas de entrega vigentes (se cambian en Entregas)
     const n = { ...r.cuenta, todos: Object.values(r.cuenta).reduce((a, b) => a + b, 0) };
     $("#pTabs").innerHTML = [["pendiente", "Por confirmar"], ["procede", "Confirmados"], ["cancelado", "Cancelados"], ["todos", "Todos"]]
       .map(([k, l]) => `<button type="button" data-e="${k}" class="${ped.estado === k ? "on" : ""}">${l} <b>${n[k] || 0}</b></button>`).join("");
@@ -663,7 +775,6 @@ async function vPedidos(m) {
     if (vencido && !recargando) { recargando = true; setTimeout(() => cargar().then(badges).catch(() => {}).finally(() => (recargando = false)), 1500); }
   }, 1000);
   $("#pRef").addEventListener("click", () => cargar().then(badges).catch(e => toast(msg(e))));
-  $("#pReglas").addEventListener("click", async e => { if (e.target.closest("#pReglasBtn") && (await cambiarReglas())) cargar().catch(x => toast(msg(x))); });
   $("#pExcel").addEventListener("click", () => excelPedidos(lista));
   $("#pTabs").addEventListener("click", e => { const b = e.target.closest("[data-e]"); if (b) { ped.estado = b.dataset.e; cargar().catch(x => toast(msg(x))); } });
   $("#pQ").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { ped.q = e.target.value.trim(); cargar().catch(x => toast(msg(x))); }, 300); });
@@ -1806,7 +1917,7 @@ function imprimir(x, respuesta) {
 /* =========================================================
    ARRANQUE
    ========================================================= */
-const VISTAS = { resumen: vResumen, pedidos: vPedidos, mayorista: vMayorista, stock: vStock, productos: vProductos, clientes: vClientes, recompensas: vRecompensas, reclamos: vReclamos };
+const VISTAS = { resumen: vResumen, pedidos: vPedidos, entregas: vEntregas, mayorista: vMayorista, stock: vStock, productos: vProductos, clientes: vClientes, recompensas: vRecompensas, reclamos: vReclamos };
 (async () => {
   const act = location.hash.match(/^#activar=([\w-]+)/);
   if (act) return pantallaActivar(act[1]);

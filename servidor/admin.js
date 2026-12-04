@@ -253,8 +253,9 @@ export async function procesarPedido({ env, request, params }) {
       if (faltanF.length) throw new ErrorHttp(409, "sin_stock_fisico", { faltan: faltanF });
     }
   }
-  // Al aprobar, el pedido guarda las reglas de entrega de ese momento: si después se cambian, su fecha estimada no se mueve
-  const reglas = b.accion === "procede" ? JSON.stringify(await reglasEntrega(env)) : null;
+  // Al aprobar, el pedido guarda las reglas de entrega de ese momento (con los feriados de las próximas semanas):
+  // si después se cambian, su fecha estimada no se mueve
+  const reglas = b.accion === "procede" ? JSON.stringify(await reglasEntrega(env, 45)) : null;
   let res;
   try {
     res = await env.DB.batch([
@@ -613,14 +614,75 @@ export async function guardarTope({ env, request }) {
   return json({ ok: true, tope, fuera: fuera.results[0].n });
 }
 
-/* POST /api/admin/entrega { corte, shalomSale, diasShalom, franjaDesde, franjaHasta } → cambia las reglas de entrega.
-   Valen para lo que ve la tienda desde ahora y para los pedidos que se aprueben después; los ya aprobados guardan las suyas. */
-export async function guardarEntrega({ env, request }) {
+/* ---------- Entregas: reglas, feriados e historial de cambios ---------- */
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const fechaValida = f => FECHA_RE.test(f || "") && new Date(f + "T12:00:00Z").toISOString().slice(0, 10) === f;
+const historial = (env, adminId, motivo, antes, despues) =>
+  env.DB.prepare("INSERT INTO reglas_historial (admin_id, motivo, antes, despues) VALUES (?, ?, ?, ?)").bind(adminId, motivo, antes == null ? null : JSON.stringify(antes), JSON.stringify(despues));
+
+/* GET /api/admin/entregas → reglas vigentes, feriados (desde hace una semana) e historial de cambios */
+export async function entregas({ env, request }) {
   await adminDe(env, request);
-  const v = validarReglas(await leerJson(request));
-  if (v.error) throw new ErrorHttp(400, v.error);
-  await env.DB.prepare("INSERT INTO ajustes (clave, valor) VALUES ('entrega', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").bind(JSON.stringify(v.reglas)).run();
-  return json({ ok: true, entrega: await reglasEntrega(env) });
+  const r = await reglasEntrega(env);
+  const { feriados: _cerca, ...reglas } = r;
+  const [fer, his] = await env.DB.batch([
+    env.DB.prepare(`SELECT f.fecha, f.nombre, f.ezzeta, f.shalom, f.reparto, f.actualizado, a.nombre AS admin FROM feriados f
+      LEFT JOIN admins a ON a.id = f.admin_id WHERE f.fecha >= date('now', '-5 hours', '-7 days') ORDER BY f.fecha`),
+    env.DB.prepare(`SELECT h.id, h.fecha, h.motivo, h.antes, h.despues, a.nombre AS admin FROM reglas_historial h
+      LEFT JOIN admins a ON a.id = h.admin_id ORDER BY h.id DESC LIMIT 40`),
+  ]);
+  const leer = t => { try { return t ? JSON.parse(t) : null; } catch (_) { return null; } };
+  return json({ ok: true, reglas,
+    feriados: fer.results.map(x => ({ ...x, actualizado: iso(x.actualizado) })),
+    historial: his.results.map(x => ({ id: x.id, fecha: iso(x.fecha), motivo: x.motivo, admin: x.admin, antes: leer(x.antes), despues: leer(x.despues) })) });
+}
+
+/* POST /api/admin/entrega { reglas, motivo } → cambia las reglas de entrega y deja el cambio en el historial.
+   Valen para la tienda desde ese momento y para los pedidos que se aprueben después; los ya aprobados guardan las suyas. */
+export async function guardarEntrega({ env, request }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  const motivo = texto(b.motivo, 200);
+  if (!motivo || motivo.length < 3) throw new ErrorHttp(400, "falta_motivo");
+  const v = validarReglas(b.reglas);
+  if (v.error) throw new ErrorHttp(400, v.error, { campo: v.campo });
+  const { feriados: _f, ...antes } = await reglasEntrega(env); // se leen justo antes de escribir
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO ajustes (clave, valor) VALUES ('entrega_v2', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").bind(JSON.stringify(v.reglas)),
+    historial(env, a.id, motivo, antes, v.reglas),
+  ]);
+  const { feriados: _g, ...reglas } = await reglasEntrega(env);
+  return json({ ok: true, reglas });
+}
+
+/* POST /api/admin/feriados { fecha, nombre, ezzeta, shalom, reparto } → agrega o cambia un feriado (o cierre excepcional) */
+export async function guardarFeriado({ env, request }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  const nombre = texto(b.nombre, 80);
+  if (!fechaValida(b.fecha)) throw new ErrorHttp(400, "fecha_invalida");
+  if (!nombre) throw new ErrorHttp(400, "falta_nombre");
+  const x = { fecha: b.fecha, nombre, ezzeta: b.ezzeta ? 1 : 0, shalom: b.shalom ? 1 : 0, reparto: b.reparto ? 1 : 0 };
+  const antes = await env.DB.prepare("SELECT fecha, nombre, ezzeta, shalom, reparto FROM feriados WHERE fecha = ?").bind(x.fecha).first();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO feriados (fecha, nombre, ezzeta, shalom, reparto, actualizado, admin_id) VALUES (?, ?, ?, ?, ?, datetime('now'), ?)
+      ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, ezzeta = excluded.ezzeta, shalom = excluded.shalom, reparto = excluded.reparto,
+      actualizado = excluded.actualizado, admin_id = excluded.admin_id`).bind(x.fecha, x.nombre, x.ezzeta, x.shalom, x.reparto, a.id),
+    historial(env, a.id, `${antes ? "Feriado cambiado" : "Feriado agregado"}: ${x.fecha} (${x.nombre})`, antes ? { feriado: antes } : null, { feriado: x }),
+  ]);
+  return json({ ok: true, feriado: x });
+}
+
+/* POST /api/admin/feriados/:fecha/borrar → quita un feriado de la lista */
+export async function borrarFeriado({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const antes = await env.DB.prepare("SELECT fecha, nombre, ezzeta, shalom, reparto FROM feriados WHERE fecha = ?").bind(params[0]).first();
+  if (!antes) return json({ ok: true, ya: true });
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM feriados WHERE fecha = ?").bind(params[0]),
+    historial(env, a.id, `Feriado quitado: ${antes.fecha} (${antes.nombre})`, { feriado: antes }, { feriado: null }),
+  ]);
+  return json({ ok: true });
 }
 
 /* ---------- Libro de Reclamaciones ---------- */

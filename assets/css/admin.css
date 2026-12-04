@@ -251,6 +251,22 @@ a.kpi:hover{border-color:var(--teal)}
 .ped__ent > svg{width:18px;height:18px;flex:none;color:var(--teal)}
 .ped__ent > span{flex:1;min-width:200px}
 .ped__ent--ok{background:var(--teal-3);border-color:var(--teal-3);color:var(--teal);font-weight:600}
+/* Sección Entregas: reglas, feriados e historial */
+.ent{margin-bottom:18px}
+.ent__h{font-size:17px;font-weight:600;margin:6px 0 14px}
+.ent__h small{font-size:13.5px;font-weight:500;color:var(--muted);margin-left:6px}
+.ent__h:not(:first-child){margin-top:26px;padding-top:20px;border-top:1px solid var(--line)}
+.ent__fila{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ent__fila .ent__h{margin:0}
+.dias{display:flex;flex-wrap:wrap;gap:8px 16px;padding:4px 0}
+.ent__vista{margin:22px 0 18px;padding:14px 16px;background:var(--mist-2);border-radius:10px;font-size:14.5px;line-height:1.5}
+.ent__vista ul{margin:8px 0 0;padding-left:18px}
+.ent__vista .neg{color:var(--bad);font-weight:600;margin:0}
+.ent__acts{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.ent__his{list-style:none;margin:0;padding:0}
+.ent__his li{display:grid;gap:3px;padding:12px 0;border-top:1px solid var(--line);font-size:14.5px}
+.ent__his li:first-child{border-top:0}
+.ent__his small{color:var(--muted);font-size:13.5px}
 
 /* ---------- Tablas ---------- */
 .tbl{width:100%;border-collapse:collapse;font-size:15px}

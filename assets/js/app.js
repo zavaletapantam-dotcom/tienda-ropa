@@ -91,66 +91,65 @@ const stockDe = (p, color, talla) => { const s = p.stock && p.stock[color]; retu
 /* Una talla se puede pedir si la prenda no está agotada y su stock no está en 0 (en ese color, o en alguno si no se indica) */
 const tallaLibre = (p, talla, color) => !p.agotado && (color ? stockDe(p, color, talla) !== 0 : p.colors.some(([c]) => stockDe(p, c, talla) !== 0));
 const colorLibre = (p, color) => p.sizes.some(t => tallaLibre(p, t, color));
-/* ---------- Entrega según el stock FÍSICO que marca el panel para cada prenda, color y talla ----------
-   Con stock físico: «Entrega en 24h» · sin stock físico (solo virtual): «Entrega en 2 días». Solo ese texto, sin explicar de dónde viene.
-   Si se piden más unidades de las que hay en físico, el pedido llega en dos entregas y el segundo envío no tiene costo adicional. */
+/* ---------- Entrega (especificación V2.1): fecha según el stock FÍSICO que marca el panel y las reglas de CONFIG.reglas ----------
+   Stock en tienda: «Recíbelo hoy, de 4 a 8 p. m.» si se aprueba antes de la hora de compra local (4 p. m.); si no, mañana.
+   Por pedido (sin stock en tienda): la fecha del ciclo de abastecimiento. Un pedido con las dos se entrega todo junto,
+   en la fecha más tardía. Nunca se nombra al proveedor. El cálculo es fechaEntrega (datos.js); la hora es la del servidor. */
 const fisicoDe = (p, color, talla) => +((p.fisico && p.fisico[color] && p.fisico[color][talla]) || 0);
 const reparto = (p, color, talla, cant = 1) => { const rap = Math.min(cant, fisicoDe(p, color, talla)); return { rap, lima: cant - rap }; };
-// «2 días» sale de los días que tarda Shalom (reglas de entrega del panel)
-const plazoRap = () => C.entregaAlmacen || "24 horas", plazoLima = () => (+C.diasShalom ? `${+C.diasShalom} ${+C.diasShalom === 1 ? "día" : "días"}` : C.entregaLima || "2 días");
-const corto = t => t.replace(/ horas?$/, "h"); // "24 horas" → "24h"
+const tipoDe = (p, color, talla, cant = 1) => (fisicoDe(p, color, talla) >= cant ? "almacen" : "proveedor"); // si falta una unidad, todo va por pedido
 const prendas = n => `${n} ${n === 1 ? "prenda" : "prendas"}`;
-const tallaAria = (p, color, s) => `Talla ${s}, entrega en ${fisicoDe(p, color, s) > 0 ? corto(plazoRap()) : plazoLima()}`;
-/* Etiqueta corta bajo las tallas (ficha y vista rápida). Antes de elegir talla solo sale si todas las tallas del color van igual. */
+let DESFASE = 0; // hora del servidor − hora de este equipo (la manda /api/inicio)
+const ahora = () => new Date(Date.now() + DESFASE);
+const fmtPE = o => new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", ...o });
+const nombreDia = d => `${fmtPE({ weekday: "long" }).format(d)} ${fmtPE({ day: "numeric", month: "long" }).format(d)}`;
+/* "hoy" · "mañana" · "el martes 1 de diciembre" (largo: "hoy, lunes 30 de noviembre" · "ayer, …") */
+function diaTxt(d, largo = true) {
+  const n = diaPeru(d) - diaPeru(ahora());
+  if (!largo) return n === 0 ? "hoy" : n === 1 ? "mañana" : `el ${nombreDia(d)}`;
+  return n === 0 ? `hoy, ${nombreDia(d)}` : n === 1 ? `mañana, ${nombreDia(d)}` : n === -1 ? `ayer, ${nombreDia(d)}` : `el ${nombreDia(d)}`;
+}
+const punto = t => (/\.$/.test(t) ? t : t + "."); // cierra la frase sin repetir el punto de "p. m."
+/* Cuándo llega: "hoy, de 4 a 8 p. m." · "el martes 1 de diciembre, de 4 a 8 p. m." · provincia: "a tu agencia Shalom el …" */
+const cuandoTxt = (f, envio, largo = false) => (f.limite ? `a más tardar ${diaTxt(f.dia, largo)}`
+  : `${envio === "provincia" ? `a tu agencia ${C.courier} ` : ""}${diaTxt(f.dia, largo)}${f.franja ? `, ${f.franja}` : ""}`);
+/* Frase para el cliente: «Recíbelo hoy, de 4 a 8 p. m.» · de 4 a 8 p. m. (se puede coordinar hoy): «Entrega estimada: mañana, …» */
+const recibeTxt = (f, envio = "domicilio") => (envio === "provincia" ? `Llega ${cuandoTxt(f, envio)}` : `${f.coordinar ? "Entrega estimada:" : "Recíbelo"} ${cuandoTxt(f, envio)}`);
+const fechaDe = (p, color, talla, cant = 1, envio = "domicilio") => fechaEntrega(ahora(), tipoDe(p, color, talla, cant), envio);
+/* Enlace para pedir la entrega hoy (solo entre la hora de compra local y el cierre) */
+const hoyLink = nombre => `<a class="ent-hoy" href="${waLink(`Hola ${C.store} 👋, ¿puedo recibir hoy mi pedido${nombre ? ` (${nombre})` : ""}? Quisiera consultar la disponibilidad.`)}" target="_blank" rel="noopener">¿Lo necesitas hoy? Consulta disponibilidad por WhatsApp</a>`;
+const tallaAria = (p, color, s) => `Talla ${s}, ${recibeTxt(fechaDe(p, color, s)).replace(/^Recíbelo/, "recíbelo").replace(/^Entrega/, "entrega")}`;
+/* Etiqueta bajo las tallas (ficha y vista rápida). Antes de elegir talla solo sale si todas las tallas del color van igual. */
 function entregaEtiqueta(p, color, talla, cant = 1) {
-  if (p.agotado || !color) return "";
-  const rapida = `<span class="ent ent--rap">${I.rayo}Entrega en ${corto(plazoRap())}</span>`, normal = `<span class="ent">${I.truck}Entrega en ${plazoLima()}</span>`;
+  if (p.agotado || !color || typeof fechaEntrega !== "function") return "";
+  let tipo;
   if (!talla) {
-    const libres = p.sizes.filter(t => tallaLibre(p, t, color)), rap = libres.filter(t => fisicoDe(p, color, t) > 0);
-    return !libres.length ? "" : !rap.length ? normal : rap.length === libres.length ? rapida : "";
-  }
-  const r = reparto(p, color, talla, cant);
-  if (!r.lima) return rapida;
-  if (!r.rap) return normal;
-  return `<span class="ent ent--rap">${I.rayo}${r.rap} en ${corto(plazoRap())} · ${r.lima} en ${plazoLima()}</span>`;
+    const tipos = [...new Set(p.sizes.filter(t => tallaLibre(p, t, color)).map(t => tipoDe(p, color, t)))];
+    if (tipos.length !== 1) return "";
+    tipo = tipos[0];
+  } else tipo = tipoDe(p, color, talla, cant);
+  const f = fechaEntrega(ahora(), tipo, "domicilio");
+  return `<span class="ent${tipo === "almacen" ? " ent--rap" : ""}">${tipo === "almacen" ? I.rayo : I.truck}${recibeTxt(f)}</span>${f.coordinar ? hoyLink(p.name + (talla ? ` talla ${talla}` : "")) : ""}`;
 }
 const pintarEnt = (el, h) => { if (el) el.innerHTML = h; };
 /* Línea de cada prenda en los mensajes de WhatsApp */
-function entregaMsg(p, color, talla, cant = 1, envio) {
-  const r = reparto(p, color, talla, cant), prov = envio === "provincia", R = corto(plazoRap()), L = plazoLima();
-  if (!r.lima) return `⚡ ${prov ? `Sale en ${R} por ${C.courier}` : `Entrega en ${R}`}`;
-  if (!r.rap) return `🚚 ${prov ? `Sale en ${L} por ${C.courier}` : `Entrega en ${L}`}`;
-  return `⚡ ${r.rap} en ${R} · 🚚 ${r.lima} en ${L}`;
+/* mixto = el pedido tiene prendas en tienda y por pedido: cada prenda dice su disponibilidad y la fecha va en el resumen (todo junto) */
+function entregaMsg(p, color, talla, cant = 1, envio, mixto = false) {
+  if (mixto) return tipoDe(p, color, talla, cant) === "almacen" ? "🏷️ Lista en tienda" : "📦 Por pedido";
+  return `📅 ${recibeTxt(fechaDe(p, color, talla, cant, envio || "domicilio"), envio || "domicilio")}`;
 }
-/* ---------- Fecha estimada de entrega (reglas en CONFIG; el cálculo es fechaEntrega, en datos.js) ---------- */
-const fmtPE = o => new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", ...o });
-const diaPE = x => Math.floor((new Date(x).getTime() - 5 * 36e5) / 864e5); // número de día en Perú (para saber si es hoy, mañana…)
-const minPE = () => { const d = new Date(Date.now() - 5 * 36e5); return d.getUTCHours() * 60 + d.getUTCMinutes(); }; // minutos de hoy en Perú
-const horaTxt = h => horaTexto(h); // "15:00" → "3:00 p. m." (horaTexto está en datos.js)
-/* "hoy, lunes 30 de noviembre" · "mañana, martes 1 de diciembre" · "ayer, …" · "el miércoles 2 de diciembre" */
-function diaTxt(d) {
-  const nom = `${fmtPE({ weekday: "long" }).format(d)} ${fmtPE({ day: "numeric", month: "long" }).format(d)}`, n = diaPE(d) - diaPE(Date.now());
-  return n === 0 ? `hoy, ${nom}` : n === 1 ? `mañana, ${nom}` : n === -1 ? `ayer, ${nom}` : `el ${nom}`;
+const mixtoCarrito = () => { const e = entregaCarrito(); return !!(e.rap && e.lima); };
+/* Al pasar la hora de corte, la hora de compra local o el cierre (o cambiar de día), los avisos se vuelven a pintar solos */
+const enHora = [];
+const alCambiarHora = fn => enHora.push(fn);
+function relojEntregas() {
+  const fase = () => {
+    const t = ahora(), R = C.reglas, m = Math.floor((t.getTime() - 5 * 36e5) / 6e4) % 1440;
+    return [diaPeru(t), ...[R.corte, R.corteLocal, R.cierre].map(h => m < minutosHora(h))].join("|");
+  };
+  let antes = fase();
+  setInterval(() => { const f = fase(); if (f !== antes) { antes = f; enHora.forEach(fn => { try { fn(); } catch (_) {} }); } }, 20000);
 }
-/* Cuándo llega, en palabras: "a más tardar mañana, martes 1 de diciembre" · "el miércoles 2 de diciembre, entre 4 y 8 p. m." */
-const punto = t => (/\.$/.test(t) ? t : t + "."); // cierra la frase sin repetir el punto de "p. m."
-const llegaTxt = (f, envio) => (f.rapido ? `a más tardar ${diaTxt(f.hasta)}`
-  : `${envio === "provincia" ? `a tu agencia ${C.courier} ` : ""}${diaTxt(f.llega)}${f.franja ? `, ${f.franja}` : ""}`);
-/* Fecha estimada del carrito (texto simple, sirve para la página y para WhatsApp): como si el pago se aprobara hoy.
-   Prendas con stock físico y sin él pueden llegar en fechas distintas (dos entregas). */
-function fechaCarrito(envio) {
-  const en = entregaCarrito(); if (!(en.rap + en.lima) || typeof fechaEntrega !== "function") return "";
-  const ahora = new Date(), env = envio || "domicilio", g = []; // g = [prendas, cuándo llega, ¿24 horas sin hora de corte?]
-  if (en.rap) { const f = fechaEntrega(ahora, "almacen", env); g.push([en.rap, llegaTxt(f, env), f.rapido]); }
-  if (en.lima) { const f = fechaEntrega(ahora, "proveedor", env); g.push([en.lima, llegaTxt(f, env), f.rapido]); }
-  const conCorte = g.some(x => !x[2]), antes = minPE() < minutosHora(C.corte), dos = g.length === 2 && g[0][1] !== g[1][1];
-  const si = conCorte && antes ? `Si tu pago se aprueba hoy antes de las ${horaTxt(C.corte)}` : "Si tu pago se aprueba hoy";
-  // Pasada la hora de corte, lo que sale por Shalom se va un día después
-  const despues = !(conCorte && antes) ? "" : dos && g[0][2] ? " Si se aprueba después, la segunda entrega llega un día más tarde." : " Si se aprueba después, llega un día más tarde.";
-  if (!dos) return punto(`${si}, llega ${g[0][1]}`) + despues;
-  return punto(`${si}: ${prendas(g[0][0])} ${g[0][0] === 1 ? "llega" : "llegan"} ${g[0][1]}, y ${prendas(g[1][0])} ${g[1][1]}`) + despues;
-}
-const fechaCarritoHTML = envio => { const t = fechaCarrito(envio); return t ? `<small class="ent-fecha">${esc(t)}</small>` : ""; };
 function aplicarCatalogo(c) {
   if (!c || !c.p) return;
   for (let i = PRODUCTS.length - 1; i >= 0; i--) {
@@ -177,7 +176,7 @@ async function cargarVivo() {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
   try {
     const r = await fetch("/api/inicio", { cache: "no-store", credentials: "same-origin", signal: ctl.signal });
-    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; if (j.e) Object.assign(C, j.e); } // e = reglas de entrega del panel
+    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; if (j.e) C.reglas = { ...C.reglas, ...j.e }; if (j.t) DESFASE = j.t - Date.now(); } // e = reglas de entrega del panel · t = hora del servidor
   } catch (_) {} finally { clearTimeout(t); }
 }
 /* Código de pedido (MS + 6 letras/números sin 0, O, 1 ni I): va en el mensaje de WhatsApp y en el panel */
@@ -437,7 +436,7 @@ function renderLayout() {
         <button type="button" class="co__back" id="coBack">${I.prev}Volver al carrito</button>
         <h3>¿Cómo quieres recibir tu pedido?</h3>
         <div class="co__opts" role="radiogroup" aria-label="Forma de entrega">
-          ${coOptHTML("domicilio", I.truck, "Envío a domicilio", [`Solo ${C.distritos.map(esc).join(" y ")}`, envioTxt(), `Entrega en ${corto(plazoRap())} o ${plazoLima()}, según la prenda`])}
+          ${coOptHTML("domicilio", I.truck, "Envío a domicilio", [`Solo ${C.distritos.map(esc).join(" y ")}`, envioTxt(), `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}: ves el día al elegir la talla`])}
           ${!C.recojoActivo ? "" : coOptHTML("recojo", I.store, "Recojo en tienda", ["Sin costo", esc(C.recojo || "Dirección por confirmar") + (C.recojoRef ? ` (${esc(C.recojoRef)})` : "")])}
           ${coOptHTML("provincia", I.box, "Envío a provincia", [`A todo el Perú por ${esc(C.courier)}`, `Recoges tu pedido en la agencia ${esc(C.courier)} que elijas`, esc(C.provinciaCosto)])}
         </div>
@@ -527,13 +526,25 @@ function coOptHTML(value, icon, title, lines) {
   return `<label class="co__opt"><input type="radio" name="entrega" value="${value}"><span class="co__ic">${icon}</span><span class="co__t"><b>${title}</b><span class="co__d"><span><span class="co__dl">${lines.map(x => `<span>${x}</span>`).join("")}</span></span></span></span><span class="co__chk" aria-hidden="true"></span></label>`;
 }
 /* Rellena textos que vienen de CONFIG: <span data-c="email"></span> */
+/* Días de la semana en palabras: [1..6] → "de lunes a sábado" */
+const NOM_DIA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+function rangoDias(d) {
+  const k = [...(d || [])].sort((a, b) => a - b).join();
+  if (k === "0,1,2,3,4,5,6") return "todos los días";
+  if (k === "1,2,3,4,5,6") return "de lunes a sábado";
+  if (k === "1,2,3,4,5") return "de lunes a viernes";
+  const n = [1, 2, 3, 4, 5, 6, 0].filter(x => (d || []).includes(x)).map(x => NOM_DIA[x]);
+  return n.length > 1 ? `los días ${n.slice(0, -1).join(", ")} y ${n[n.length - 1]}` : `los días ${n[0] || "—"}`;
+}
 function fillConfig() {
   const v = {
     store: C.store, email: C.email, city: C.city, hours: C.hours, whatsapp: waPretty(), tagline: C.tagline,
     titular: C.titular, ruc: C.ruc, domicilioLegal: C.domicilioLegal,
-    envio: money(C.envio), envioGratisDesde: money(C.envioGratisDesde), entrega: `${plazoRap()} o ${plazoLima()}`, pagos: PAGOS,
-    // Reglas de entrega del panel (Términos): hora de corte, días de Shalom y franja a domicilio
-    corte: horaTexto(C.corte), diasShalom: plazoLima(), franja: franjaTexto(C.franjaDesde, C.franjaHasta), recojo: C.recojo ? C.recojo + (C.recojoRef ? ` (${C.recojoRef})` : "") : "Dirección por confirmar",
+    envio: money(C.envio), envioGratisDesde: money(C.envioGratisDesde), entrega: `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}`, pagos: PAGOS,
+    // Reglas de entrega del panel (Términos): horas de corte, reparto y días a provincia
+    corte: horaTexto(C.reglas.corte), corteLocal: horaTexto(C.reglas.corteLocal), cierre: horaTexto(C.reglas.cierre),
+    reparto: franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta), diasProvincia: `${+C.reglas.diasProvincia} ${+C.reglas.diasProvincia === 1 ? "día" : "días"}`,
+    transito: +C.reglas.diasTransito === 1 ? "al día siguiente" : `${+C.reglas.diasTransito} días después`, diasPedido: rangoDias(C.reglas.ezzetaDias), recojo: C.recojo ? C.recojo + (C.recojoRef ? ` (${C.recojoRef})` : "") : "Dirección por confirmar",
     diasCambio: C.diasCambio,
     packDiscount: Math.round(PACK.discount * 100) + "%",
   };
@@ -635,7 +646,7 @@ function perksHTML() {
   const items = [
     [I.truck, "Envío a domicilio", `${envioTxt()}`],
     C.recojoActivo ? [I.pin, "Recojo en tienda", "Sin costo adicional"] : [I.box, "Envío a provincia", `A todo el Perú por ${C.courier}`],
-    [I.clock, "Entrega rápida", `En ${corto(plazoRap())} o ${plazoLima()}, según la talla`],
+    [I.clock, "Fecha de entrega", `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}: ves el día al elegir la talla`],
     [I.swap, "Cambios", `Hasta ${C.diasCambio} días después de tu compra`],
     [I.card, "Pagos", "Débito, Yape, Plin y transferencia"],
     [I.chat, "Asesoría", "Te atendemos por WhatsApp"],
@@ -878,7 +889,7 @@ function orderMsg(o, codigo, cup) {
   l.push(L, "");
   cart.forEach(x => {
     const p = findProduct(x.slug);
-    l.push(`🛍️ *${p.name.toUpperCase()}*`, `${lineName(p)} · Color: ${x.color} · Talla: ${x.size}`, entregaMsg(p, x.color, x.size, x.qty, o.entrega));
+    l.push(`🛍️ *${p.name.toUpperCase()}*`, `${lineName(p)} · Color: ${x.color} · Talla: ${x.size}`, entregaMsg(p, x.color, x.size, x.qty, o.entrega, mixtoCarrito()));
     l.push(hasPrice(p) ? `_Cant:_ ${x.qty}  ×  _P.U:_ ${money(p.price)}` : `_Cant:_ ${x.qty}  ×  _P.U:_ a consultar`);
     l.push(hasPrice(p) ? `*Subtotal: ${money(p.price * x.qty)}*` : "*Subtotal: a consultar*", "");
   });
@@ -903,13 +914,19 @@ function orderMsg(o, codigo, cup) {
   l.push(L, `💰 *TOTAL: ${money(sub - desc + env)}*${cartAsk() ? " + prendas con precio a consultar" : ""}${o.entrega === "provincia" ? ` + envío ${C.courier}` : ""}`, L, "", `✅ ¡Hola ${C.store}, te envío mi pedido!`);
   return l.join("\n");
 }
+/* Entrega del carrito: una sola, en la fecha más tardía (como si el pago se aprobara ahora). null si no hay prendas que se puedan pedir */
+function entregaDelCarrito(envio = "domicilio") {
+  const en = entregaCarrito();
+  if (!(en.rap + en.lima) || typeof fechaEntrega !== "function") return null;
+  const f = fechaConjunta([en.rap ? fechaEntrega(ahora(), "almacen", envio) : null, en.lima ? fechaEntrega(ahora(), "proveedor", envio) : null]);
+  return { f, mixto: !!(en.rap && en.lima), texto: (en.rap && en.lima ? (envio === "provincia" ? "Llega todo junto " : "Recíbelo todo junto ") + cuandoTxt(f, envio) : recibeTxt(f, envio)) };
+}
+const AVISO_FECHA = "La fecha se confirma al aprobar tu pago.";
+const entregaHTML = (envio, nombre) => { const e = entregaDelCarrito(envio); return e ? `<b>${esc(punto(e.texto))}</b><small class="ent-fecha">${AVISO_FECHA}</small>${e.f.coordinar && !e.mixto ? hoyLink(nombre) : ""}` : ""; };
 /* Resumen de la entrega para el mensaje de WhatsApp */
 function entregaResumenMsg(envio) {
-  const en = entregaCarrito(), R = corto(plazoRap()), L = plazoLima(), prov = envio === "provincia";
-  const fe = fechaCarrito(envio), fecha = fe ? `\n📅 *Fecha estimada:* ${fe}` : ""; // fecha según la hora de corte (CONFIG)
-  if (!en.lima) return (prov ? `🕒 *Sale por ${C.courier}:* en ${R}` : `🕒 *Entrega:* en ${R}`) + fecha;
-  if (!en.rap) return (prov ? `🕒 *Sale por ${C.courier}:* en ${L}` : `🕒 *Entrega:* en ${L}`) + fecha;
-  return `🕒 *${prov ? `Sale en dos envíos por ${C.courier}` : "Entrega en dos partes"}:* ${prendas(en.rap)} en ${R} y ${prendas(en.lima)} en ${L} (2.º envío sin costo adicional)` + fecha;
+  const e = entregaDelCarrito(envio);
+  return e ? `📅 *Entrega:* ${punto(e.texto)} (${AVISO_FECHA.replace(/^L/, "l").replace(/\.$/, "")})` : "";
 }
 function renderCheckout() {
   const o = coData(), cup = cuponElegido(), ef = efectoCuponCarrito(cup, o.entrega), env = ef ? ef.envio : shipCost(o.entrega), desc = ef ? ef.desc : 0;
@@ -927,13 +944,8 @@ function renderCheckout() {
   $("#coFields").hidden = !o.entrega; $("#coHint").hidden = !!o.entrega;
   $("#coShip").hidden = o.entrega !== "domicilio"; $("#coProv").hidden = o.entrega !== "provincia";
   if (o.entrega === "provincia") loadUbigeo().catch(() => {});
-  const en = entregaCarrito(), R = corto(plazoRap()), L = plazoLima();
-  $("#coEtaD span").innerHTML = (!en.lima ? `Entrega en <b>${R}</b>.`
-    : !en.rap ? `Entrega en <b>${L}</b>.`
-    : `Llega en dos entregas: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`) + fechaCarritoHTML("domicilio");
-  $("#coEtaP span").innerHTML = (!en.lima ? `Sale por ${esc(C.courier)} en <b>${R}</b>.`
-    : !en.rap ? `Sale por ${esc(C.courier)} en <b>${L}</b>.`
-    : `Sale en dos envíos por ${esc(C.courier)}: <b>${prendas(en.rap)} en ${R}</b> y <b>${prendas(en.lima)} en ${L}</b>. El segundo envío no tiene costo adicional.`) + fechaCarritoHTML("provincia");
+  $("#coEtaD span").innerHTML = entregaHTML("domicilio");
+  $("#coEtaP span").innerHTML = entregaHTML("provincia");
   $("#coSub").textContent = money(cartSub()) + (cartAsk() ? " + a consultar" : "");
   $("#coShipCost").textContent = { "": "—", recojo: "Sin costo", provincia: C.provinciaCosto }[o.entrega] ?? (env ? money(env) : ef && cup.tipo === "envio" ? "Gratis (cupón)" : "Gratis");
   $("#coTotal").textContent = money(cartSub() - desc + env) + (cartAsk() ? " + a consultar" : "") + (o.entrega === "provincia" ? " + envío" : "");
@@ -991,19 +1003,17 @@ function renderCart() {
   $("#cartWarn").hidden = !outs; $("#cartNext").disabled = !!outs;
   const en = entregaCarrito(), ce = $("#cartEnt");
   ce.hidden = !(en.rap + en.lima);
-  ce.className = "cart__ent" + (en.lima && en.rap ? " cart__ent--mix" : en.rap ? " cart__ent--rap" : "");
-  // Debajo, la fecha estimada (con la forma de entrega elegida antes en este equipo; si no, a domicilio)
-  const fe = fechaCarritoHTML(coData().entrega);
-  ce.innerHTML = !en.lima ? `${I.rayo}<span>Entrega en <b>${corto(plazoRap())}</b>${fe}</span>`
-    : !en.rap ? `${I.truck}<span>Entrega en <b>${plazoLima()}</b>${fe}</span>`
-    : `${I.rayo}<span>Llega en dos entregas: <b>${prendas(en.rap)} en ${corto(plazoRap())}</b> y <b>${prendas(en.lima)} en ${plazoLima()}</b>. El segundo envío no tiene costo adicional.${fe}</span>`;
+  ce.className = "cart__ent" + (en.rap && !en.lima ? " cart__ent--rap" : "");
+  // Con la forma de entrega elegida antes en este equipo; si no, a domicilio
+  ce.innerHTML = `${en.rap && !en.lima ? I.rayo : I.truck}<span>${entregaHTML(coData().entrega === "provincia" ? "provincia" : "domicilio")}</span>`;
 }
 /* Entrega de cada prenda del carrito y del pedido completo (en unidades), según el stock físico */
 function ciEntrega(p, x) {
-  const r = reparto(p, x.color, x.size, x.qty);
-  if (!r.lima) return `<span class="ci__ent ci__ent--rap">${I.rayo}Entrega en ${corto(plazoRap())}</span>`;
-  if (!r.rap) return `<span class="ci__ent">${I.truck}Entrega en ${plazoLima()}</span>`;
-  return `<span class="ci__ent ci__ent--rap">${I.rayo}${r.rap} en ${corto(plazoRap())} · ${r.lima} en ${plazoLima()}</span>`;
+  if (typeof fechaEntrega !== "function") return "";
+  const tipo = tipoDe(p, x.color, x.size, x.qty), cls = `ci__ent${tipo === "almacen" ? " ci__ent--rap" : ""}`, ic = tipo === "almacen" ? I.rayo : I.truck;
+  // Carrito mixto: cada prenda dice si está lista en tienda o es por pedido; la fecha (todo junto) va en el resumen
+  if (mixtoCarrito()) return `<span class="${cls}">${ic}${tipo === "almacen" ? "Lista en tienda" : "Por pedido"}</span>`;
+  return `<span class="${cls}">${ic}${recibeTxt(fechaEntrega(ahora(), tipo, "domicilio"))}</span>`;
 }
 function entregaCarrito() {
   let rap = 0, lima = 0;
@@ -1796,14 +1806,14 @@ function initProducto() {
           <button type="button" class="pdp__share" id="pShare">${I.share}Compartir este producto</button>
         </div>
         <div class="pdp__trust">
-          <div>${I.truck}<span><b>Envío a domicilio</b> en ${C.distritos.map(esc).join(" y ")}: ${envioTxt()}. Entrega en ${corto(plazoRap())} o ${plazoLima()} según la talla: lo ves al elegirla. También puedes ${C.recojoActivo ? "<b>recoger en tienda</b> o " : ""}pedir <b>envío a provincia</b> por ${esc(C.courier)}.</span></div>
+          <div>${I.truck}<span><b>Envío a domicilio</b> en ${C.distritos.map(esc).join(" y ")}: ${envioTxt()}. Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}: el día lo ves al elegir la talla. También puedes ${C.recojoActivo ? "<b>recoger en tienda</b> o " : ""}pedir <b>envío a provincia</b> por ${esc(C.courier)}.</span></div>
           <div>${I.swap}<span><b>Cambios</b> hasta ${C.diasCambio} días después de recibir tu pedido</span></div>
           <div>${I.card}<span><b>Paga como prefieras:</b> ${PAGOS.charAt(0).toLowerCase() + PAGOS.slice(1)}</span></div>
         </div>
         <div class="acc">
           <details open><summary>Detalles de la prenda</summary><div class="acc__body"><dl><dt>Línea</dt><dd>${esc(lineName(p))}</dd><dt>Mundo</dt><dd>${st.name}</dd><dt>Ajuste</dt><dd>${esc(p.fit)}</dd>${p.material ? `<dt>Material</dt><dd>${esc(p.material)}</dd>` : ""}<dt>Tallas</dt><dd>${p.sizes.join(" · ")}</dd><dt>Colores</dt><dd>${p.colors.map(c => c[0]).join(", ")}</dd></dl></div></details>
           <details><summary>Cuidado</summary><div class="acc__body">${p.cat === "calzado" ? "Limpiar con un paño húmedo y crema para cuero. Guardar con horma o papel para mantener la forma." : "Lavar a máquina en agua fría con colores similares. Planchar al revés a temperatura media. No usar secadora ni lejía para mantener el color y la forma."}</div></details>
-          <details><summary>Envíos y cambios</summary><div class="acc__body">Envío a domicilio: ${envioTxt()}, en ${corto(plazoRap())} o ${plazoLima()} según la talla.${C.recojoActivo ? " Recojo en tienda sin costo." : ""} Puedes cambiar tu prenda hasta ${C.diasCambio} días después de recibirla, sin uso y con etiqueta. <a class="link-btn" href="ayuda.html#cambios">Ver políticas</a></div></details>
+          <details><summary>Envíos y cambios</summary><div class="acc__body">Envío a domicilio: ${envioTxt()}, de ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta).replace(/^de /, "")}; el día lo ves al elegir la talla.${C.recojoActivo ? " Recojo en tienda sin costo." : ""} Puedes cambiar tu prenda hasta ${C.diasCambio} días después de recibirla, sin uso y con etiqueta. <a class="link-btn" href="ayuda.html#cambios">Ver políticas</a></div></details>
         </div>
       </div>
     </div>
@@ -1849,6 +1859,7 @@ function initProducto() {
   // Opciones
   const aviso = waLink(`Hola ${C.store} 👋, quisiera saber cuándo vuelve *${p.name}*.\n\n🔗 ${absUrl(productUrl(p))}`);
   const update = () => { $("#pWa").href = out ? aviso : waLink(productMsg(p, state)); pintarEnt($("#pEnt"), entregaEtiqueta(p, state.color, state.size, state.qty)); };
+  alCambiarHora(update); // al pasar una hora de corte, la etiqueta se actualiza sola
   // Tallas del color elegido: las que están en 0 se ven tachadas y no se pueden elegir
   const pSizes = () => {
     if (state.size && !tallaLibre(p, state.size, state.color)) state.size = null;
@@ -1974,6 +1985,7 @@ function initPack() {
     }
   });
 
+  alCambiarHora(() => update()); // al pasar una hora de corte, se vuelve a pintar
   function update() {
     const st = styleOf(estilo);
     const chosen = sel.map(x => (x.slug ? findProduct(x.slug) : null));
@@ -1982,6 +1994,11 @@ function initPack() {
     const sub = chosen.reduce((t, p) => t + (p ? p.price : 0), 0);
     const disc = complete ? sub * PACK.discount : 0;
     const total = sub - disc;
+    // Entrega del pack: todo junto, en la fecha más tardía de las prendas elegidas (con talla)
+    const conTalla = chosen.map((p, i) => (p && sel[i].size ? tipoDe(p, sel[i].color, sel[i].size) : null)).filter(Boolean);
+    const packMixto = new Set(conTalla).size > 1;
+    const fPack = conTalla.length && typeof fechaEntrega === "function" ? fechaConjunta([...new Set(conTalla)].map(t => fechaEntrega(ahora(), t, "domicilio"))) : null;
+    const packTxt = fPack ? (packMixto ? `Recíbelo todo junto ${cuandoTxt(fPack, "domicilio")}` : recibeTxt(fPack)) : "";
 
     steps.forEach((s, i) => {
       const x = sel[i], el = $("#stepS" + i); if (!el) return;
@@ -1992,7 +2009,7 @@ function initPack() {
     $("#sumList").innerHTML = steps.map((s, i) => {
       const p = chosen[i];
       return p
-        ? `<div class="summary__item">${pic(colorImgs(p, sel[i].color)[0], "48px", { lazy: false })}<span><b>${esc(p.name)}</b>${p.colors.length > 1 ? `${esc(sel[i].color)} · ` : ""}${sel[i].size ? `Talla ${sel[i].size} · ${fisicoDe(p, sel[i].color, sel[i].size) > 0 ? `<span class="ent-txt ent-txt--rap">${corto(plazoRap())}</span>` : `<span class="ent-txt">${plazoLima()}</span>`}` : `<span style="color:var(--teal)">Elige talla</span>`}</span><em>${money(p.price)}</em></div>`
+        ? `<div class="summary__item">${pic(colorImgs(p, sel[i].color)[0], "48px", { lazy: false })}<span><b>${esc(p.name)}</b>${p.colors.length > 1 ? `${esc(sel[i].color)} · ` : ""}${sel[i].size ? `Talla ${sel[i].size} · <span class="ent-txt${tipoDe(p, sel[i].color, sel[i].size) === "almacen" ? " ent-txt--rap" : ""}">${esc(packMixto ? (tipoDe(p, sel[i].color, sel[i].size) === "almacen" ? "Lista en tienda" : "Por pedido") : recibeTxt(fechaDe(p, sel[i].color, sel[i].size)))}</span>` : `<span style="color:var(--teal)">Elige talla</span>`}</span><em>${money(p.price)}</em></div>`
         : `<div class="summary__item"><span class="ph">${i + 1}</span><span>${s.title}</span><em>—</em></div>`;
     }).join("");
     $("#sumSub").textContent = money(sub);
@@ -2000,13 +2017,13 @@ function initPack() {
     $("#sumTotal").textContent = money(total);
     $("#packProgress").style.width = (done / steps.length) * 100 + "%";
     const missing = steps.filter((s, i) => !(sel[i].slug && sel[i].size)).map(s => s.title.replace(/^Elige tu /i, ""));
-    $("#sumHint").textContent = complete ? `Ahorras ${money(disc)} con el pack` : `Te falta: ${missing.join(", ")}`;
+    $("#sumHint").textContent = complete ? `Ahorras ${money(disc)} con el pack.${packTxt ? ` ${punto(packTxt)} ${AVISO_FECHA}` : ""}` : `Te falta: ${missing.join(", ")}`;
     $("#pbTotal").textContent = money(total);
     $("#pbInfo").textContent = complete ? `Pack completo · −${off}%` : `${done} de ${steps.length} prendas`;
 
     const msg = codigo => [`Hola ${C.store} 👋, quiero armar mi *${PACK.name} ${st.name}*:`, `🧾 Pedido: *${codigo}*`, "",
-      ...chosen.map((p, i) => (p ? `${i + 1}. ${p.name}${p.colors.length > 1 ? ` — ${sel[i].color}` : ""} — Talla ${sel[i].size || "?"} — ${money(p.price)}${sel[i].size ? `\n   ${entregaMsg(p, sel[i].color, sel[i].size, 1)}` : ""}` : "")),
-      "", `Precio normal: ${money(sub)}`, `Precio pack (−${off}%): ${money(total)}`].join("\n");
+      ...chosen.map((p, i) => (p ? `${i + 1}. ${p.name}${p.colors.length > 1 ? ` — ${sel[i].color}` : ""} — Talla ${sel[i].size || "?"} — ${money(p.price)}${sel[i].size ? `\n   ${entregaMsg(p, sel[i].color, sel[i].size, 1, "domicilio", packMixto)}` : ""}` : "")),
+      "", `Precio normal: ${money(sub)}`, `Precio pack (−${off}%): ${money(total)}`, ...(packTxt ? [`📅 Entrega: ${punto(packTxt)} (${AVISO_FECHA.replace(/^L/, "l").replace(/\.$/, "")})`] : [])].join("\n");
     [$("#sumWa"), $("#pbWa")].forEach(a => {
       a.href = complete ? waLink(msg("")) : "#"; a.setAttribute("aria-disabled", !complete);
       a._pedido = complete ? () => {
@@ -2062,7 +2079,7 @@ function initContacto() {
 
   const faqs = [
     ["¿Cuánto cuesta el envío?", `El envío a domicilio cuesta ${money(C.envio)} y es gratis en compras desde ${money(C.envioGratisDesde)}.${C.recojoActivo ? " También puedes recoger tu pedido en tienda sin costo." : ` También enviamos a todo el Perú por ${C.courier}.`}`],
-    ["¿Cuánto demora mi pedido?", `En ${corto(plazoRap())} o en ${plazoLima()}, según la prenda y la talla: lo ves al elegir la talla y en tu carrito. Si tu pedido tiene de las dos, te lo entregamos en dos partes y el segundo envío no tiene costo adicional. A provincia sale por ${C.courier} en esos mismos plazos.`],
+    ["¿Cuánto demora mi pedido?", `Repartimos ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}. Lo que tenemos en tienda llega hoy si tu pago se aprueba antes de las ${horaTexto(C.reglas.corteLocal)}, o mañana; lo que es por pedido llega en la fecha que ves al elegir la talla y en tu carrito. Si tu pedido tiene de los dos, te lo entregamos todo junto en la fecha más tardía. A provincia sale por ${C.courier} y llega a tu agencia en la fecha que ves al elegir envío a provincia.`],
     ["¿Qué diferencia hay entre Badass y Martir Atelier?", "Badass es el lado urbano, cómodo y expresivo: Bassic (lo básico, siempre) y Bleesst (el lado más atrevido). Martir Atelier es el lado refinado y estructurado, con la colección Maison × Uomo Cattivo. Una misma persona puede ser ambos: combina prendas de los dos mundos."],
     ["¿Cómo sé cuál es mi talla?", "Cada producto tiene su guía de tallas con medidas en centímetros. Si tienes dudas, escríbenos por WhatsApp con tu altura y peso y te recomendamos la mejor talla."],
     ["¿Puedo cambiar una prenda?", `Sí. Tienes hasta ${C.diasCambio} días después de recibir tu pedido para cambiarla por otra talla o modelo, siempre que esté sin uso y con etiqueta.`],
@@ -2081,11 +2098,12 @@ const ESTADO_PEDIDO = { pendiente: "En confirmación", procede: "Confirmado", ca
 function seguimiento(p) {
   if (p.estado !== "procede" || typeof fechaEntrega !== "function") return null;
   // p.reglas = reglas de entrega que guardó el pedido al aprobarse (si cambian después, su fecha no se mueve)
-  const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env, p.reglas) : null;
-  const pasos = f && f.rapido ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
-  const i = p.entregado ? pasos.length - 1 : !f || f.rapido || Date.now() < f.sale.getTime() ? 1 : 2;
+  // null = pedido aprobado antes de que se guardaran reglas (fórmula anterior)
+  const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env, p.reglas || null) : null;
+  const pasos = f && !f.sale ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
+  const i = p.entregado ? pasos.length - 1 : !f || !f.sale || ahora() < f.sale ? 1 : 2;
   const nota = p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.`
-    : !f ? "" : punto(`${env === "provincia" && !f.rapido ? `Llegada estimada a tu agencia ${C.courier}` : "Entrega estimada"}: ${f.rapido ? `a más tardar ${diaTxt(f.hasta)}` : `${diaTxt(f.llega)}${f.franja ? `, ${f.franja}` : ""}`}`);
+    : !f ? "" : punto(`${env === "provincia" ? `Llegada estimada a tu agencia ${C.courier}` : "Entrega estimada"}: ${cuandoTxt({ ...f, franja: f.franja }, "domicilio", true)}`);
   return { pasos, i, actual: pasos[i], nota, hecho: !!p.entregado };
 }
 /* Nombre del estado para las etiquetas: el paso del seguimiento si ya está confirmado */
@@ -2506,6 +2524,9 @@ function initAyuda() {
   initQV();
   initCart();
   initCuenta();
+  // Al pasar una hora de corte: carrito, paso de entrega y vista rápida se vuelven a pintar
+  alCambiarHora(() => { renderCart(); if ($("#checkout") && !$("#checkout").hidden) renderCheckout(); if ($("#modal") && $("#modal").classList.contains("open")) updateQV(); });
+  if (PAGE !== "intro") relojEntregas();
   initCarousels();
   initReveal();
   initFotos();

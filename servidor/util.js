@@ -164,26 +164,51 @@ export async function topePuntos(env) {
   return n >= 1 ? n : TOPE_PUNTOS_INICIAL;
 }
 
-/* Reglas de entrega: se cambian en el panel → Pedidos › Reglas de entrega. Si nunca se cambiaron, las de siempre
-   (las mismas que trae datos.js en CONFIG, por si la página no alcanza a leer la base).
-   corte = hora de corte (aprobado antes → sale ese día) · shalomSale = hora en que sale Shalom · diasShalom = días que tarda
-   franjaDesde / franjaHasta = franja de llegada a domicilio. Horas "HH:MM" (24 horas, hora de Perú). */
-export const REGLAS_ENTREGA_INICIAL = { corte: "15:00", shalomSale: "20:00", diasShalom: 2, franjaDesde: "16:00", franjaHasta: "20:00" };
+/* Reglas de entrega (especificación V2.1): se cambian en el panel → Entregas. Si nunca se cambiaron, las iniciales
+   (las mismas que trae datos.js en CONFIG.reglas, por si la página no alcanza a leer la base).
+   Horas "HH:MM" (24 horas, hora de Perú) · días de la semana: 0 = domingo … 6 = sábado.
+   Se guardan en ajustes con la clave 'entrega_v2' (la anterior, 'entrega', ya no se usa). */
+export const REGLAS_ENTREGA_INICIAL = {
+  v: 2, repartoDesde: "16:00", repartoHasta: "20:00", corteLocal: "16:00", cierre: "20:00", repartoDias: [0, 1, 2, 3, 4, 5, 6],
+  corte: "15:00", ezzetaDias: [1, 2, 3, 4, 5, 6], remision: "17:00", shalomSale: "20:00", diasTransito: 1,
+  llegaDesde: "12:00", llegaHasta: "15:00", shalomDias: [1, 2, 3, 4, 5, 6], diasProvincia: 2,
+};
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-/* { reglas } si están bien, o { error } con lo que no cuadra */
+const HORAS_REGLA = ["repartoDesde", "repartoHasta", "corteLocal", "cierre", "corte", "remision", "shalomSale", "llegaDesde", "llegaHasta"];
+const DIAS_REGLA = ["repartoDias", "ezzetaDias", "shalomDias"];
+/* { reglas } si están bien, o { error, campo } con lo que no cuadra */
 export function validarReglas(b) {
   if (!b || typeof b !== "object") return { error: "reglas_invalidas" };
-  const r = { corte: b.corte, shalomSale: b.shalomSale, diasShalom: Number(b.diasShalom), franjaDesde: b.franjaDesde, franjaHasta: b.franjaHasta };
-  if (![r.corte, r.shalomSale, r.franjaDesde, r.franjaHasta].every(h => typeof h === "string" && HORA_RE.test(h))) return { error: "hora_invalida" };
-  if (!Number.isInteger(r.diasShalom) || r.diasShalom < 1 || r.diasShalom > 10) return { error: "dias_invalidos" };
-  if (r.corte >= r.shalomSale) return { error: "corte_tarde" }; // el corte tiene que ser antes de que salga Shalom
-  if (r.franjaDesde >= r.franjaHasta) return { error: "franja_invalida" };
-  return { reglas: r };
+  const r = { v: 2 };
+  for (const k of HORAS_REGLA) { if (typeof b[k] !== "string" || !HORA_RE.test(b[k])) return { error: "hora_invalida", campo: k }; r[k] = b[k]; }
+  for (const k of DIAS_REGLA) {
+    const d = b[k];
+    if (!Array.isArray(d) || !d.length || d.some(x => !Number.isInteger(x) || x < 0 || x > 6)) return { error: "semana_invalida", campo: k };
+    r[k] = [...new Set(d)].sort((a, c) => a - c);
+  }
+  for (const k of ["diasTransito", "diasProvincia"]) {
+    const n = Number(b[k]);
+    if (!Number.isInteger(n) || n < 1 || n > 10) return { error: "dias_invalidos", campo: k };
+    r[k] = n;
+  }
+  if (r.repartoDesde >= r.repartoHasta) return { error: "reparto_invalido" };
+  if (r.corteLocal >= r.cierre) return { error: "cierre_invalido" };
+  if (!(r.corte < r.remision && r.remision <= r.shalomSale)) return { error: "ezzeta_invalido" }; // corte → remisión → salida
+  if (r.llegaDesde >= r.llegaHasta) return { error: "llegada_invalida" };
+  const ordenadas = {}; // siempre en el mismo orden que las iniciales (el historial se lee mejor)
+  for (const k of Object.keys(REGLAS_ENTREGA_INICIAL)) ordenadas[k] = r[k];
+  return { reglas: ordenadas };
 }
-export async function reglasEntrega(env) {
-  const f = await env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'entrega'").first();
-  let v = null; try { v = f ? JSON.parse(f.valor) : null; } catch (_) { v = null; }
-  return (v && validarReglas({ ...REGLAS_ENTREGA_INICIAL, ...v }).reglas) || { ...REGLAS_ENTREGA_INICIAL };
+/* Reglas vigentes + los feriados de los próximos días (para calcular fechas). diasFeriados = cuántos días hacia adelante */
+export async function reglasEntrega(env, diasFeriados = 75) {
+  const [g, fer] = await env.DB.batch([
+    env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'entrega_v2'"),
+    env.DB.prepare(`SELECT fecha AS f, ezzeta, shalom, reparto FROM feriados
+      WHERE fecha >= date('now', '-5 hours', '-1 day') AND fecha <= date('now', '-5 hours', ?) ORDER BY fecha`).bind(`+${Math.trunc(diasFeriados)} days`),
+  ]);
+  let v = null; try { v = g.results[0] ? JSON.parse(g.results[0].valor) : null; } catch (_) { v = null; }
+  const r = (v && validarReglas({ ...REGLAS_ENTREGA_INICIAL, ...v }).reglas) || { ...REGLAS_ENTREGA_INICIAL };
+  return { ...r, feriados: fer.results };
 }
 
 export async function config(env) {

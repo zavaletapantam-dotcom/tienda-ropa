@@ -18,18 +18,27 @@ window.CONFIG = {
   hours: "Atención 24 horas",
   envio: 10,                 // envío a domicilio (S/)
   envioGratisDesde: 200,     // envío gratis desde este monto
-  entrega: "24 horas o 2 días",
-  entregaAlmacen: "24 horas",  // prendas con stock físico en el almacén de Chimbote (lo marca el panel)
-  entregaLima: "2 días",       // prendas sin stock físico: vienen de Lima
-  // Fecha estimada de entrega: se cuenta desde que se APRUEBA el pago en el panel, con la hora de Perú. Todos los días cuentan (también fines de semana y feriados).
-  // Estos son los valores de siempre: se cambian en el panel → Pedidos › Reglas de entrega, y lo que se guarde ahí manda.
-  // Horas "HH:MM" de 24 horas (con minutos). El texto «Entrega en 2 días» de la tienda sale de diasShalom.
-  corte: "15:00",              // hora de corte: aprobado antes de las 3:00 p. m. → sale ese día por Shalom; desde las 3:00 p. m. → sale al día siguiente
-  shalomSale: "20:00",         // hora en que sale Shalom (8:00 p. m.)
-  diasShalom: 2,               // días que tarda Shalom en llegar (de Lima a Chimbote, o a la agencia del cliente en provincia)
-  franjaDesde: "16:00",        // franja de llegada a domicilio de lo que viaja por Shalom: desde…
-  franjaHasta: "20:00",        // …hasta (entre 4 y 8 p. m.)
-  // Las prendas con stock físico a domicilio llegan en 24 horas desde que se aprueba el pago (entregaAlmacen)
+  // Entregas (especificación V2.1 del 29/11/2026). Se cuentan desde que se APRUEBA el pago en el panel, con la hora de Perú.
+  // Estos son los valores iniciales: se cambian en el panel → Entregas, y lo que se guarde ahí manda. Horas "HH:MM" de 24 horas.
+  // Días: 0 = domingo, 1 = lunes … 6 = sábado. Los feriados (con sus excepciones) también se editan en el panel.
+  reglas: {
+    v: 2,
+    repartoDesde: "16:00",       // jornada de reparto a domicilio (Chimbote y Nuevo Chimbote): de 4…
+    repartoHasta: "20:00",       // …a 8 p. m.
+    corteLocal: "16:00",         // stock en tienda: aprobado antes → se entrega hoy
+    cierre: "20:00",             // de corteLocal a cierre → mañana (hoy solo coordinando por WhatsApp); desde el cierre → mañana
+    repartoDias: [0, 1, 2, 3, 4, 5, 6], // días que MAISON reparte
+    corte: "15:00",              // EZZETA (Lima): aprobado antes → se prepara ese día; a esta hora o después → próximo ciclo
+    ezzetaDias: [1, 2, 3, 4, 5, 6],     // días que EZZETA prepara y despacha (lunes a sábado)
+    remision: "17:00",           // EZZETA entrega a Shalom
+    shalomSale: "20:00",         // Shalom sale de Lima
+    diasTransito: 1,             // días hasta Nuevo Chimbote
+    llegaDesde: "12:00",         // llegada estimada a Nuevo Chimbote: de 12…
+    llegaHasta: "15:00",         // …a 3 p. m.
+    shalomDias: [1, 2, 3, 4, 5, 6],     // días que Shalom Nuevo Chimbote deja recoger por la tarde (domingos y feriados cierra a mediodía)
+    diasProvincia: 2,            // provincia: días hasta la agencia Shalom del cliente (sale con el mismo corte y días de despacho)
+    feriados: [],                // [{ f: "2026-12-08", ezzeta: 0, shalom: 0, reparto: 1 }] → los envía la base
+  },
   recojoActivo: false,       // recojo en tienda: false = por ahora no se ofrece (para volver a ofrecerlo, cambiar a true)
   recojo: "Urb. Luis Felipe De Las Casas, Mz. D Lt. 09, Bellamar, Nuevo Chimbote",   // dirección de la tienda para recojo
   recojoRef: "",                                 // referencia para llegar (opcional)
@@ -416,38 +425,85 @@ window.SIZE_GUIDE = {
   shoes: { head: ["Talla", "Largo del pie"], rows: [["39", "25.0"], ["40", "25.7"], ["41", "26.4"], ["42", "27.0"], ["43", "27.7"]] },
 };
 
-/* Fecha estimada de entrega (la usan la tienda y el panel). Las reglas están en CONFIG y las cambia el panel:
-   aquí solo se calculan, no hace falta editar nada.
-   desde = cuándo se aprobó el pago (o "ahora" en el carrito) · tipo = "almacen" (stock físico) o "proveedor" (lo envía EZ desde Lima)
-   envio = "domicilio" | "provincia" | "recojo" · reglas = las que guardó el pedido al aprobarse (si no, las vigentes de CONFIG).
-   La hora es siempre la de Perú (UTC−5, sin cambio de horario), esté donde esté el cliente.
-   - Stock físico a domicilio: llega a más tardar 24 horas después de aprobado el pago.
-   - Lo demás viaja por Shalom: si se aprueba antes de la hora de corte sale ese día; si no, al día siguiente. Llega diasShalom días después.
-   Devuelve { rapido, aprobado, hasta } (24 horas) o { rapido: false, aprobado, sale, llega, franja } (Shalom) como fechas reales. */
-window.minutosHora = function (h) { // "15:30" → 930 (también acepta 15 → 900)
-  if (typeof h === "number") return h * 60;
-  var p = String(h || "").split(":");
-  return (+p[0] || 0) * 60 + (+p[1] || 0);
-};
-window.horaTexto = function (h) { // "15:00" → "3:00 p. m." · "09:30" → "9:30 a. m."
-  var m = window.minutosHora(h), hh = Math.floor(m / 60), mm = m % 60;
-  return (hh % 12 || 12) + ":" + (mm < 10 ? "0" : "") + mm + " " + (hh < 12 ? "a. m." : "p. m.");
-};
-window.franjaTexto = function (desde, hasta) { // "16:00", "20:00" → "entre 4 y 8 p. m."
-  var corto = function (h) { var m = window.minutosHora(h), hh = Math.floor(m / 60), mm = m % 60; return (hh % 12 || 12) + (mm ? ":" + (mm < 10 ? "0" : "") + mm : ""); };
-  var per = function (h) { return window.minutosHora(h) < 720 ? "a. m." : "p. m."; };
-  return per(desde) === per(hasta) ? "entre " + corto(desde) + " y " + corto(hasta) + " " + per(hasta)
-    : "entre " + corto(desde) + " " + per(desde) + " y " + corto(hasta) + " " + per(hasta);
-};
-window.fechaEntrega = function (desde, tipo, envio, reglas) {
-  var C = window.CONFIG, R = reglas || C, H = 36e5, MIN = 6e4, DIA = 24 * H, PE = 5 * H;
-  var t = new Date(desde).getTime();
-  if (!isFinite(t)) return null;
-  if (tipo === "almacen" && envio !== "provincia") return { rapido: true, aprobado: new Date(t), hasta: new Date(t + DIA) };
-  var corte = R.corte != null ? R.corte : C.corte, sale = R.shalomSale != null ? R.shalomSale : C.shalomSale, dias = +(R.diasShalom || C.diasShalom);
-  var pe = new Date(t - PE); // reloj de Perú
-  var hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + PE; // 00:00 de hoy en Perú
-  var diaSale = hoy + (pe.getUTCHours() * 60 + pe.getUTCMinutes() >= window.minutosHora(corte) ? DIA : 0);
-  return { rapido: false, aprobado: new Date(t), sale: new Date(diaSale + window.minutosHora(sale) * MIN), llega: new Date(diaSale + dias * DIA),
-    franja: envio === "provincia" ? "" : window.franjaTexto(R.franjaDesde || C.franjaDesde, R.franjaHasta || C.franjaHasta) };
-};
+/* =========================================================
+   FECHA ESTIMADA DE ENTREGA (la usan la tienda y el panel). Las reglas están en CONFIG.reglas y las cambia el panel:
+   aquí solo se calculan, no hace falta editar nada. La hora es siempre la de Perú (UTC−5, sin cambio de horario).
+   fechaEntrega(desde, tipo, envio, reglas):
+     desde = cuándo se aprobó el pago (o "ahora" en el carrito) · tipo = "almacen" (stock en tienda) o "proveedor" (por pedido, EZZETA)
+     envio = "domicilio" | "provincia" | "recojo" · reglas = las que guardó el pedido al aprobarse;
+     sin ese dato (undefined) se usan las vigentes; null = pedido aprobado antes de que existieran (fórmula anterior).
+   Devuelve { v, dia, franja, limite, sale, coordinar }: dia = día de entrega (o de llegada a la agencia en provincia),
+   franja = "de 4 a 8 p. m." (vacía en provincia), limite = "a más tardar" (solo pedidos antiguos de 24 horas),
+   sale = cuándo sale por Shalom (null si sale de la tienda), coordinar = se aprobó entre corteLocal y cierre (hoy solo por WhatsApp).
+   ========================================================= */
+(function () {
+  var H = 36e5, MIN = 6e4, DIA = 24 * H, PE = 5 * H;
+  // Reglas anteriores a la V2.1 (pedidos aprobados hasta el 29/11/2026)
+  var V1 = { corte: "15:00", shalomSale: "20:00", diasShalom: 2, franjaDesde: "16:00", franjaHasta: "20:00" };
+  function minutos(h) { // "15:30" → 930 (también acepta 15 → 900)
+    if (typeof h === "number") return h * 60;
+    var p = String(h || "").split(":");
+    return (+p[0] || 0) * 60 + (+p[1] || 0);
+  }
+  function corto(h) { var m = minutos(h), hh = Math.floor(m / 60), mm = m % 60; return (hh % 12 || 12) + (mm ? ":" + (mm < 10 ? "0" : "") + mm : ""); }
+  function per(h) { return minutos(h) < 720 ? "a. m." : "p. m."; }
+  window.minutosHora = minutos;
+  window.horaTexto = function (h) { // "15:00" → "3:00 p. m." · "09:30" → "9:30 a. m."
+    var m = minutos(h), hh = Math.floor(m / 60), mm = m % 60;
+    return (hh % 12 || 12) + ":" + (mm < 10 ? "0" : "") + mm + " " + (hh < 12 ? "a. m." : "p. m.");
+  };
+  window.franjaTexto = function (desde, hasta) { // "16:00", "20:00" → "de 4 a 8 p. m."
+    return per(desde) === per(hasta) ? "de " + corto(desde) + " a " + corto(hasta) + " " + per(hasta)
+      : "de " + corto(desde) + " " + per(desde) + " a " + corto(hasta) + " " + per(hasta);
+  };
+  // Días de Perú como números enteros (n = días desde 1970, en hora de Perú)
+  var diaNum = function (t) { return Math.floor((t - PE) / DIA); };
+  var diaIni = function (n) { return n * DIA + PE; };                                 // 00:00 de Perú de ese día (instante real)
+  var clave = function (n) { return new Date(n * DIA).toISOString().slice(0, 10); }; // "2026-12-08"
+  var semana = function (n) { return new Date(n * DIA).getUTCDay(); };               // 0 = domingo
+  window.diaPeru = function (t) { return diaNum(new Date(t).getTime()); };
+  window.claveDia = function (t) { return clave(diaNum(new Date(t).getTime())); };
+  function completar(r) { var d = window.CONFIG.reglas, x = {}, k; for (k in d) x[k] = r[k] != null ? r[k] : d[k]; return x; }
+  // ¿Ese día se puede? Si el día está en la lista de feriados, su excepción manda sobre el día de la semana
+  function puede(R, n, dias, campo) {
+    var k = clave(n), f = R.feriados || [];
+    for (var i = 0; i < f.length; i++) if (f[i].f === k) return !!+f[i][campo];
+    return dias.indexOf(semana(n)) >= 0;
+  }
+  function siguiente(R, n, dias, campo) { for (var i = 0; i < 60; i++) if (puede(R, n + i, dias, campo)) return n + i; return n; }
+  function v2(t, tipo, envio, R) {
+    var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), franja = window.franjaTexto(R.repartoDesde, R.repartoHasta);
+    var reparte = function (n) { return siguiente(R, n, R.repartoDias, "reparto"); };
+    if (tipo === "almacen" && envio !== "provincia") { // stock en tienda, a domicilio
+      var antes = m < minutos(R.corteLocal), coordinar = !antes && m < minutos(R.cierre) && puede(R, hoy, R.repartoDias, "reparto");
+      return { v: 2, dia: new Date(diaIni(reparte(antes ? hoy : hoy + 1)) + 12 * H), franja: franja, limite: false, sale: null, coordinar: coordinar };
+    }
+    var disp = siguiente(R, hoy + (m >= minutos(R.corte) ? 1 : 0), R.ezzetaDias, "ezzeta"); // día en que se prepara y sale
+    var sale = new Date(diaIni(disp) + minutos(R.shalomSale) * MIN);
+    if (envio === "provincia") return { v: 2, dia: new Date(diaIni(disp + +R.diasProvincia) + 12 * H), franja: "", limite: false, sale: sale, coordinar: false };
+    var llega = disp + +R.diasTransito, recojo = siguiente(R, llega, R.shalomDias, "shalom"); // domingo o feriado: Shalom cierra a mediodía
+    return { v: 2, dia: new Date(diaIni(reparte(recojo)) + 12 * H), franja: franja, limite: false, sale: sale, coordinar: false,
+      llega: new Date(diaIni(llega) + minutos(R.llegaDesde) * MIN) };
+  }
+  function v1(t, tipo, envio, R) { // fórmula anterior: 24 horas desde el almacén; Shalom con corte y diasShalom
+    R = R || V1;
+    if (tipo === "almacen" && envio !== "provincia") return { v: 1, dia: new Date(t + DIA), franja: "", limite: true, sale: null, coordinar: false };
+    var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), dsale = hoy + (m >= minutos(R.corte != null ? R.corte : V1.corte) ? 1 : 0);
+    return { v: 1, dia: new Date(diaIni(dsale + +(R.diasShalom || V1.diasShalom)) + 12 * H), limite: false, coordinar: false,
+      sale: new Date(diaIni(dsale) + minutos(R.shalomSale || V1.shalomSale) * MIN),
+      franja: envio === "provincia" ? "" : window.franjaTexto(R.franjaDesde || V1.franjaDesde, R.franjaHasta || V1.franjaHasta) };
+  }
+  window.fechaEntrega = function (desde, tipo, envio, reglas) {
+    var t = new Date(desde).getTime();
+    if (!isFinite(t)) return null;
+    if (reglas === undefined) reglas = window.CONFIG.reglas;
+    if (reglas && +reglas.v >= 2) return v2(t, tipo, envio, completar(reglas));
+    return v1(t, tipo, envio, reglas);
+  };
+  // Entrega conjunta (pedidos mixtos): la fecha más tardía
+  window.fechaConjunta = function (lista) {
+    var r = null;
+    for (var i = 0; i < lista.length; i++) if (lista[i] && (!r || lista[i].dia > r.dia)) r = lista[i];
+    return r;
+  };
+})();
