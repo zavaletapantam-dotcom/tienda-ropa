@@ -129,6 +129,14 @@ const MSG = {
   reglas_invalidas: "Revisa las reglas de entrega.",
   fecha_invalida: "Elige una fecha válida.",
   falta_nombre: "Escribe el nombre del feriado o cierre.",
+  sin_cupo: "Ese bloque o día ya no tiene cupo. Elige otro.",
+  bloque_pasado: "Ese bloque ya pasó o no da tiempo de preparación. Elige otro.",
+  bloque_invalido: "Ese bloque no está en la jornada de reparto.",
+  reserva_invalida: "Elige un día y un bloque válidos.",
+  cupos_invalidos: "Revisa los cupos: por día de 0 a 200, por bloque de 1 a 100, bloques de 15 a 240 minutos y preparación de 0 a 480 minutos.",
+  bloques_invalidos: "Los bloques tienen que caber justos en el horario de reparto (por ejemplo, de 4 a 8 p. m. en bloques de 60 o 120 minutos).",
+  cupos_bajo_reservas: d => `Ese día ya tiene ${d.reservas} ${d.reservas === 1 ? "reserva" : "reservas"}: el cupo no puede ser menor. Mueve o quita reservas primero.`,
+  bloque_con_reservas: d => `Ese bloque tiene ${d.reservas} ${d.reservas === 1 ? "reserva" : "reservas"}: muévelas antes de cerrarlo.`,
   sin_conexion: "No hay conexión. Revisa tu internet.",
   precio_invalido: "Revisa el precio.",
   precio_antes_invalido: "El precio normal debe ser mayor que el precio final.",
@@ -575,7 +583,88 @@ function entregaPanelHTML(p) {
   // Con las reglas que guardó el pedido al aprobarse (null = aprobado antes de que se guardaran: fórmula anterior)
   const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio", p.reglas_entrega || null) : null;
   const txt = !f ? "" : f.limite ? `a más tardar el ${fDiaLargo(f.dia)}` : `${p.entrega.tipo === "provincia" ? `en la agencia ${esc(C.courier)}, ` : ""}el ${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}`;
-  return `<div class="ped__ent">${I.caja}<span>${txt ? `Entrega estimada: <b>${txt}</b>` : "Sin fecha estimada"}</span><button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
+  // Domicilio (o sin forma de entrega): día y bloque reservados, para cambiarlos; o un botón para reservarlos
+  const dom = p.entrega.tipo !== "provincia" && p.entrega.tipo !== "recojo";
+  if (p.reserva) return `<div class="ped__ent">${I.caja}<span>Entrega reservada: <b>${esc(reservaTxt(p.reserva))}</b></span><button class="btn btn--sm" type="button" data-accion="reserva">${I.editar}Cambiar</button><button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
+  return `<div class="ped__ent">${I.caja}<span>${txt ? `Entrega estimada: <b>${txt}</b>` : "Sin fecha estimada"}</span>${dom ? `<button class="btn btn--sm" type="button" data-accion="reserva">${I.mas}Reservar día y bloque</button>` : ""}<button class="btn btn--sm" type="button" data-accion="entregado">${I.check}Marcar como entregado</button></div>`;
+}
+/* =========================================================
+   RESERVAS (fase 2): día y bloque de entrega a domicilio. Al aprobar, el panel propone el primer bloque libre (con su
+   preparación mínima) y se puede cambiar; la base no deja pasar los cupos. Si la fecha queda después de la que vio el cliente,
+   avisa y deja un mensaje de WhatsApp listo para pedirle su aceptación.
+   ========================================================= */
+const bloqueTxt = (bl, R = C.reglas) => franjaTexto(bl, (() => { const m = minutosHora(bl) + (+R.bloqueMin || 60); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; })());
+const diaReserva = f => fDiaLargo(new Date(f + "T17:00:00Z"));
+const reservaTxt = r => `el ${diaReserva(r.fecha)}, ${bloqueTxt(r.bloque)}${r.excepcion ? " · hoy coordinado" : ""}`;
+/* Mensaje para pedir al cliente que acepte la nueva fecha */
+const waCambioFecha = (p, r) => {
+  const cel = waCel(p.cliente.celular), nombre = (p.cliente.nombre || "").split(" ")[0];
+  const txt = `Hola${nombre ? ` ${nombre}` : ""} 👋, te escribimos de ${C.store} por tu pedido ${p.codigo}. Por los cupos de reparto, podemos entregártelo ${reservaTxt(r).replace(" · hoy coordinado", "")} ¿Te parece bien?`;
+  return `https://wa.me/${cel || ""}?text=${encodeURIComponent(txt)}`;
+};
+/* Ventana para elegir día y bloque. modo "aprobar" (desde el primer momento posible según el origen) o "cambiar" (desde ahora).
+   Devuelve { fecha, bloque, excepcion } · null si no es a domicilio (o se quita la reserva al cambiar: { quitar: true }) · false si se vuelve */
+async function elegirReserva(p, origen, modo = "aprobar") {
+  let d;
+  try { d = await api("cupos?dias=30"); } catch (x) { toast(msg(x)); return false; }
+  C.reglas = { ...C.reglas, ...d.reglas };
+  const R = C.reglas, O = d.ocupacion, tipo = origen === "almacen" ? "almacen" : "proveedor";
+  const sinForma = modo === "aprobar" && !p.entrega.tipo;
+  const m = (() => { const x = new Date(Date.now() - 5 * 36e5); return x.getUTCHours() * 60 + x.getUTCMinutes(); })();
+  const opts = exc => window.opcionesEntrega(Date.now(), tipo, R, O, modo === "cambiar" ? { desdeAhora: true, max: 60 } : { excepcion: exc, max: 60 });
+  // «Entrega hoy coordinada»: stock en tienda, entre la hora de compra local y el cierre, si hoy queda un bloque con cupo
+  const hoyClave = new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
+  const puedeHoy = modo === "aprobar" && tipo === "almacen" && R.hoyCoordinado !== false && m >= minutosHora(R.corteLocal) && m < minutosHora(R.cierre)
+    && opts(true).some(o => o.clave === hoyClave);
+  let res = false;
+  const lista = exc => opts(exc).map((o, i) => `<option value="${i}">${esc(fDiaLargo(o.dia))} · ${esc(bloqueTxt(o.bloque))} · ${o.libres === Infinity ? "" : `quedan ${o.libres}`}</option>`).join("");
+  await ventana({
+    titulo: modo === "cambiar" ? `Día y bloque de entrega · ${p.codigo}` : `Entrega del pedido ${p.codigo}`, html: `<div class="frm">
+      ${sinForma ? `<div class="f"><span class="f__t">¿Es envío a domicilio (Chimbote o Nuevo Chimbote)?</span>
+        <label class="chk"><input type="radio" name="rvDom" value="si">Sí: reservar día y bloque</label>
+        <label class="chk"><input type="radio" name="rvDom" value="no">No: provincia o se coordina aparte (sin reserva)</label></div>` : ""}
+      <div id="rvCaja"${sinForma ? " hidden" : ""}>
+        ${puedeHoy ? `<label class="chk chk--txt"><input type="checkbox" id="rvHoy"><span>Entrega hoy coordinada (el cliente la pidió por WhatsApp y hay cupo y tiempo)</span></label>` : ""}
+        <div class="f"><label for="rvOp">Día y bloque</label><select class="sel" id="rvOp"></select>
+          <small class="f__nota">${modo === "cambiar" ? "Desde ahora, con la preparación mínima." : `Propuesto: el primer bloque libre (preparación mínima ${+R.prepMin || 0} min${tipo === "proveedor" ? ", después de recoger en Shalom" : ""}).`}</small></div>
+        <div class="alert alert--warn" id="rvEta" hidden></div>
+      </div>
+      <div class="alert alert--bad" id="rvErr" hidden></div></div>`,
+    acciones: [
+      { t: "Volver", v: false },
+      ...(modo === "cambiar" && p.reserva ? [{ t: `${I.x}Quitar reserva`, clase: "btn--bad", antes: async () => { res = { quitar: true }; return true; } }] : []),
+      { t: `${I.check}${modo === "cambiar" ? "Guardar" : "Confirmar pedido"}`, clase: "btn--pri", antes: async dd => {
+        const err = $("#rvErr", dd);
+        if (sinForma) {
+          const v = ($('input[name="rvDom"]:checked', dd) || {}).value;
+          if (!v) { err.textContent = "Elige si es envío a domicilio."; err.hidden = false; return false; }
+          if (v === "no") { res = null; return true; }
+        }
+        const exc = !!($("#rvHoy", dd) || {}).checked, o = opts(exc)[+$("#rvOp", dd).value];
+        if (!o) { err.textContent = "No hay días con cupo en las próximas semanas. Revisa los cupos en Entregas."; err.hidden = false; return false; }
+        res = { fecha: o.clave, bloque: o.bloque, excepcion: exc && o.clave === hoyClave };
+        return true;
+      } },
+    ],
+    alAbrir: dd => {
+      const pintar = () => {
+        const exc = !!($("#rvHoy", dd) || {}).checked;
+        $("#rvOp", dd).innerHTML = lista(exc) || `<option value="">Sin cupos en las próximas semanas</option>`;
+        aviso();
+      };
+      const aviso = () => {
+        const o = opts(!!($("#rvHoy", dd) || {}).checked)[+$("#rvOp", dd).value], a = $("#rvEta", dd);
+        const tarde = o && p.eta_vista && o.clave > p.eta_vista;
+        a.hidden = !tarde;
+        if (tarde) a.innerHTML = `El cliente vio la entrega para el <b>${esc(diaReserva(p.eta_vista))}</b>; con este bloque queda <b>${esc(reservaTxt({ fecha: o.clave, bloque: o.bloque }))}</b> Pídele su aceptación: <a class="lnk" href="${waCambioFecha(p, { fecha: o.clave, bloque: o.bloque })}" target="_blank" rel="noopener">${I.wa}Escribirle por WhatsApp</a>`;
+      };
+      pintar();
+      $("#rvOp", dd).addEventListener("change", aviso);
+      $("#rvHoy", dd)?.addEventListener("change", pintar);
+      $$('input[name="rvDom"]', dd).forEach(r => r.addEventListener("change", () => { $("#rvCaja", dd).hidden = r.value !== "si" || !r.checked; }));
+    },
+  });
+  return res;
 }
 /* Resumen de las reglas de entrega arriba de Pedidos (se cambian en la sección Entregas) */
 const diasTxt = d => `${+d} ${+d === 1 ? "día" : "días"}`;
@@ -598,9 +687,11 @@ const CAMPO_REGLA = {
   repartoDias: "Días de reparto", corte: "Corte de EZZETA", ezzetaDias: "Días que EZZETA despacha", remision: "EZZETA entrega a Shalom",
   shalomSale: "Shalom sale de Lima", diasTransito: "Días hasta Nuevo Chimbote", llegaDesde: "Llega desde", llegaHasta: "Llega hasta",
   shalomDias: "Días que Shalom deja recoger", diasProvincia: "Días a provincia",
+  cuposDia: "Entregas por día", cuposBloque: "Entregas por bloque", bloqueMin: "Duración del bloque (min)", prepMin: "Preparación mínima (min)",
+  hoyCoordinado: "«¿Lo necesitas hoy?»",
 };
 const diasSemTxt = d => DIAS_SEM.filter(([n]) => (d || []).includes(n)).map(([, t]) => t).join(", ") || "ninguno";
-const valorRegla = (k, v) => (Array.isArray(v) ? diasSemTxt(v) : HORA_OK.test(v || "") ? horaTexto(v) : v);
+const valorRegla = (k, v) => (typeof v === "boolean" ? (v ? "Sí" : "No") : Array.isArray(v) ? diasSemTxt(v) : HORA_OK.test(v || "") ? horaTexto(v) : v);
 /* Mismas revisiones que el servidor: devuelve el código del error o "" si está bien */
 function errorReglas(r) {
   const horas = ["repartoDesde", "repartoHasta", "corteLocal", "cierre", "corte", "remision", "shalomSale", "llegaDesde", "llegaHasta"];
@@ -611,10 +702,12 @@ function errorReglas(r) {
   if (r.corteLocal >= r.cierre) return "cierre_invalido";
   if (!(r.corte < r.remision && r.remision <= r.shalomSale)) return "ezzeta_invalido";
   if (r.llegaDesde >= r.llegaHasta) return "llegada_invalida";
+  if (!(Number.isInteger(r.cuposDia) && r.cuposDia >= 0 && r.cuposDia <= 200 && r.cuposBloque >= 1 && r.cuposBloque <= 100 && r.bloqueMin >= 15 && r.bloqueMin <= 240 && r.prepMin >= 0 && r.prepMin <= 480)) return "cupos_invalidos";
+  if ((minutosHora(r.repartoHasta) - minutosHora(r.repartoDesde)) % r.bloqueMin) return "bloques_invalidos";
   return "";
 }
 async function vEntregas(m) {
-  const d = await api("entregas");
+  const [d, oc] = await Promise.all([api("entregas"), api("cupos?dias=14")]);
   const R0 = { ...C.reglas, ...d.reglas };
   const hora = (k, t, nota = "") => `<div class="f"><label for="e_${k}">${t}</label><input class="inp" id="e_${k}" data-k="${k}" type="time" step="60" value="${esc(R0[k])}">${nota ? `<small class="f__nota">${nota}</small>` : ""}</div>`;
   const num = (k, t) => `<div class="f"><label for="e_${k}">${t}</label><input class="inp" id="e_${k}" data-k="${k}" inputmode="numeric" autocomplete="off" value="${esc(String(R0[k]))}"></div>`;
@@ -626,6 +719,9 @@ async function vEntregas(m) {
       <div class="frm__2">${hora("repartoDesde", "Reparto desde")}${hora("repartoHasta", "Hasta")}</div>
       <div class="frm__2">${hora("corteLocal", "Stock en tienda: aprobado antes de esta hora, se entrega hoy")}${hora("cierre", "Cierre: hasta esta hora se puede pedir «hoy» por WhatsApp")}</div>
       ${dias("repartoDias", "Días que MAISON reparte")}
+      <div class="frm__2">${num("cuposDia", "Entregas por día (cupo)")}${num("cuposBloque", "Entregas por bloque")}</div>
+      <div class="frm__2">${num("bloqueMin", "Duración de cada bloque (minutos)")}${num("prepMin", "Preparación mínima antes del bloque (minutos)")}</div>
+      <label class="chk chk--txt"><input type="checkbox" data-kb="hoyCoordinado"${R0.hoyCoordinado !== false ? " checked" : ""}><span>Ofrecer «¿Lo necesitas hoy?»: entre la hora de compra para hoy y el cierre, el cliente puede pedir la entrega de hoy por WhatsApp</span></label>
       <h2 class="ent__h">Por pedido <small>EZZETA, Lima</small></h2>
       <div class="frm__2">${hora("corte", "Hora de corte: aprobado antes, se prepara ese día")}${hora("remision", "EZZETA entrega a Shalom")}</div>
       ${dias("ezzetaDias", "Días que EZZETA prepara y despacha")}
@@ -639,6 +735,7 @@ async function vEntregas(m) {
       <div class="alert alert--bad" id="eErr" hidden></div>
       <div class="ent__acts"><button class="btn" type="button" id="eDeshacer" disabled>Deshacer cambios</button><button class="btn btn--pri" type="submit" id="eGuardar" disabled>${I.check}Guardar reglas</button></div>
     </form>
+    ${ocupacionHTML(oc)}
     <section class="card ent">
       <div class="ent__fila"><h2 class="ent__h">Feriados y cierres</h2><button class="btn btn--sm" type="button" id="fNuevo">${I.mas}Agregar</button></div>
       <p class="bar__nota">Cada fecha manda sobre su día de la semana. EZZETA: si despacha desde Lima · Shalom: si se puede recoger por la tarde (en feriado cierra a mediodía) · Reparto: si MAISON entrega ese día.</p>
@@ -659,6 +756,7 @@ async function vEntregas(m) {
     const r = { v: 2 };
     $$("[data-k]", form).forEach(i => { r[i.dataset.k] = i.type === "time" ? i.value : +(i.value.replace(/\D/g, "") || 0); });
     $$("[data-dias]", form).forEach(g => { r[g.dataset.dias] = $$("input:checked", g).map(i => +i.value).sort((a, b) => a - b); });
+    $$("[data-kb]", form).forEach(i => { r[i.dataset.kb] = i.checked; });
     return r;
   };
   const base = JSON.stringify(leer());
@@ -671,7 +769,7 @@ async function vEntregas(m) {
     if (e) { v.innerHTML = `<p class="neg">${esc(MSG[e])}</p>`; return; }
     const R = { ...r, feriados: C.reglas.feriados || [] };
     const pe = new Date(Date.now() - 5 * 36e5), hoy = Date.UTC(pe.getUTCFullYear(), pe.getUTCMonth(), pe.getUTCDate()) + 5 * 36e5;
-    const a = (h, tipo, envio = "domicilio") => { const f = window.fechaEntrega(hoy + minutosHora(h) * 6e4, tipo, envio, R); return `el ${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}`; };
+    const a = (h, tipo, envio = "domicilio") => { const f = window.fechaEntrega(hoy + minutosHora(h) * 6e4, tipo, envio, R); return `el ${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}${f.bloque ? ` (primer bloque: ${bloqueTxt(f.bloque, r)})` : ""}`; };
     // Un minuto antes de una hora: "16:00" → "15:59"
     const ant = h => { const x = Math.max(0, minutosHora(h) - 1); return `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`; };
     v.innerHTML = `<b>Vista previa con estas reglas (pagos aprobados hoy)</b><ul>
@@ -679,7 +777,8 @@ async function vEntregas(m) {
       <li>Stock en tienda, aprobado a las ${horaTexto(r.corteLocal)}: ${a(r.corteLocal, "almacen")} (hoy solo coordinando por WhatsApp hasta las ${horaTexto(r.cierre)})</li>
       <li>Por pedido, aprobado a las ${horaTexto(ant(r.corte))}: ${a(ant(r.corte), "proveedor")}</li>
       <li>Por pedido, aprobado a las ${horaTexto(r.corte)}: ${a(r.corte, "proveedor")}</li>
-      <li>Provincia, aprobado a las ${horaTexto(ant(r.corte))}: llega a la agencia ${a(ant(r.corte), "proveedor", "provincia")}</li></ul>`;
+      <li>Provincia, aprobado a las ${horaTexto(ant(r.corte))}: llega a la agencia ${a(ant(r.corte), "proveedor", "provincia")}</li>
+      <li>Bloques: ${window.bloquesEntrega(r).map(b => bloqueTxt(b, r)).join(" · ")} (hasta ${r.cuposBloque} por bloque y ${r.cuposDia} al día)</li></ul>`;
   };
   form.addEventListener("input", vista); form.addEventListener("change", vista); vista();
   $("#eDeshacer").addEventListener("click", () => vEntregas(m).catch(x => toast(msg(x))));
@@ -716,6 +815,50 @@ async function vEntregas(m) {
     recargar();
   });
   $("#fNuevo").addEventListener("click", async () => { if (await editarFeriado(null)) recargar(); });
+  $("#oTabla")?.addEventListener("click", async e => { const b = e.target.closest("[data-odia]"); if (b && (await editarDia(b.dataset.odia, oc))) recargar(); });
+}
+/* Ocupación: los próximos 14 días con sus bloques (reservas / cupo), cupo especial, bloques cerrados y nota */
+function reparteDia(k) {
+  const f = (C.reglas.feriados || []).find(x => x.f === k);
+  return f ? !!+f.reparto : (C.reglas.repartoDias || []).includes(new Date(k + "T12:00:00Z").getUTCDay());
+}
+function ocupacionHTML(oc) {
+  const R = oc.reglas, filas = [];
+  for (let i = 0; i < oc.dias; i++) {
+    const k = new Date(Date.parse(oc.hoy + "T12:00:00Z") + i * 864e5).toISOString().slice(0, 10), x = oc.dia[k] || { cupos: null, bloqueados: [], nota: null, reservas: [] };
+    const capDia = x.cupos != null ? x.cupos : R.cuposDia, total = x.reservas.length, reparte = reparteDia(k);
+    const chips = oc.bloques.map(b => {
+      const n = x.reservas.filter(r => r.bloque === b).length, cerrado = x.bloqueados.includes(b);
+      return `<span class="chip${cerrado ? " chip--bad" : n >= R.cuposBloque ? " chip--warn" : n ? " chip--teal" : ""}" title="${esc(x.reservas.filter(r => r.bloque === b).map(r => r.codigo).join(", "))}">${esc(bloqueTxt(b, R))} · ${cerrado ? "cerrado" : `${n}/${R.cuposBloque}`}</span>`;
+    }).join(" ");
+    filas.push(`<tr><td data-l="Día"><b>${fDiaLargo(new Date(k + "T17:00:00Z"))}</b>${x.nota ? `<br><small>${esc(x.nota)}</small>` : ""}${reparte ? "" : `<br><span class="chip chip--bad">Sin reparto</span>`}</td>
+      <td data-l="Bloques"><div class="ocu">${chips}</div></td><td class="num" data-l="Reservas"><b>${total}</b> / ${capDia}${x.cupos != null ? "<br><small>cupo especial</small>" : ""}</td>
+      <td><button class="btn btn--sm" type="button" data-odia="${k}">${I.editar}Editar día</button></td></tr>`);
+  }
+  return `<section class="card ent">
+      <h2 class="ent__h">Ocupación de los próximos días</h2>
+      <p class="bar__nota">Entregas a domicilio reservadas por día y bloque (reservas / cupo). Puedes darle a un día otro cupo o cerrar bloques, por ejemplo por un evento.</p>
+      <div class="wrap-tbl"><table class="tbl" id="oTabla"><thead><tr><th>Día</th><th>Bloques</th><th class="num">Reservas</th><th></th></tr></thead><tbody>${filas.join("")}</tbody></table></div>
+    </section>`;
+}
+async function editarDia(k, oc) {
+  const R = oc.reglas, x = oc.dia[k] || { cupos: null, bloqueados: [], nota: null, reservas: [] };
+  let ok = false;
+  await ventana({
+    titulo: `Cupos del ${fDiaLargo(new Date(k + "T17:00:00Z"))}`, html: `<div class="frm">
+      <div class="f"><label for="odC">Cupo del día</label><input class="inp" id="odC" inputmode="numeric" autocomplete="off" value="${x.cupos != null ? x.cupos : ""}" placeholder="Habitual: ${R.cuposDia}"><small class="f__nota">Vacío = el habitual (${R.cuposDia}). 0 = ese día no se reparte a domicilio.</small></div>
+      <div class="f"><span class="f__t">Bloques cerrados</span><div class="dias">${oc.bloques.map(b => `<label class="chk"><input type="checkbox" value="${b}"${x.bloqueados.includes(b) ? " checked" : ""}>${esc(bloqueTxt(b, R))}</label>`).join("")}</div></div>
+      <div class="f"><label for="odN">Nota (opcional)</label><input class="inp" id="odN" maxlength="120" autocomplete="off" value="${esc(x.nota || "")}" placeholder="Ej. Feria, inventario"></div>
+      ${x.reservas.length ? `<p class="frm__lead">Reservas de ese día: ${x.reservas.map(r => `${esc(r.codigo)} (${esc(bloqueTxt(r.bloque, R))}${r.entregado ? ", entregado" : ""})`).join(" · ")}</p>` : `<p class="frm__lead">Ese día todavía no tiene reservas.</p>`}
+      <div class="alert alert--bad" id="odErr" hidden></div></div>`,
+    acciones: [{ t: "Volver", v: false }, { t: `${I.check}Guardar`, clase: "btn--pri", antes: async dd => {
+      const err = $("#odErr", dd), c = $("#odC", dd).value.replace(/\D/g, "");
+      const body = { fecha: k, cupos: c === "" ? null : +c, bloqueados: $$(".dias input:checked", dd).map(i => i.value), nota: $("#odN", dd).value.trim() };
+      try { await api("cupos", { method: "POST", body }); ok = true; toast("Cupos del día guardados."); return true; }
+      catch (y) { err.textContent = msg(y); err.hidden = false; return false; }
+    } }],
+  });
+  return ok;
 }
 async function editarFeriado(f) {
   let ok = false;
@@ -782,6 +925,18 @@ async function vPedidos(m) {
     const b = e.target.closest("[data-accion]"); if (!b) return;
     const p = lista.find(x => x.codigo === b.closest(".ped").dataset.cod); if (!p) return;
     if (b.dataset.accion === "editar") { if (await editarPedido(p)) { await cargar().catch(() => {}); badges(); } return; }
+    if (b.dataset.accion === "reserva") {
+      const r = await elegirReserva(p, p.origen_stock, "cambiar");
+      if (!r) return;
+      try {
+        const x = await api(`pedidos/${p.codigo}/reserva`, { method: "POST", body: r });
+        toast(r.quitar ? `Pedido ${p.codigo}: se liberó su cupo.` : `Pedido ${p.codigo}: entrega ${reservaTxt(x.pedido.reserva)}.`);
+      } catch (x) {
+        if (x.codigo === "sin_cupo") await avisar("Ese bloque se llenó", "<p>Otro pedido tomó el último cupo. Vuelve a intentarlo y elige otro bloque.</p>");
+        else toast(msg(x));
+      }
+      await cargar().catch(() => {}); return;
+    }
     if (b.dataset.accion === "entregado" || b.dataset.accion === "no-entregado") {
       const si = b.dataset.accion === "entregado";
       b.disabled = true;
@@ -795,7 +950,7 @@ async function vPedidos(m) {
       catch (x) { toast(msg(x)); }
       await cargar().catch(() => {}); badges(); return;
     }
-    let origen = null;
+    let origen = null, entrega = null;
     if (b.dataset.accion === "procede") {
       // ¿De dónde sale? Almacén: baja el virtual y el físico · Proveedor: solo el virtual
       const linea = i => `<li><span>${esc(i.nombre)} · ${esc(i.color)} · Talla ${esc(i.talla)} × ${i.cantidad}</span><b>Virtual ${i.stock == null ? "sin cargar" : i.stock < i.cantidad ? `solo hay ${i.stock}` : `${i.stock} → ${i.stock - i.cantidad}`} · Físico ${i.fisico == null ? "sin cargar" : i.fisico}</b></li>`;
@@ -805,12 +960,18 @@ async function vPedidos(m) {
         acciones: [{ t: "Volver", v: null }, { t: `${I.caja}Lo envía el proveedor`, clase: "btn--dark", v: "proveedor" }, { t: `${I.stock}Sale de mi almacén`, clase: "btn--pri", v: "almacen" }],
       });
       if (!origen) return;
+      if (p.entrega.tipo !== "provincia" && p.entrega.tipo !== "recojo") {
+        entrega = await elegirReserva(p, origen, "aprobar");
+        if (entrega === false) return;
+      }
     } else if (!(await confirmar(`¿Cancelar el pedido ${p.codigo}?`, `<p>El stock no cambia. El pedido se eliminará para siempre en 1 minuto y medio.</p>${p.cupon && p.cupon.aplicado ? "<p>Usó un cupón: el cliente recupera sus puntos.</p>" : ""}`, "Sí, cancelar", "btn--bad"))) return;
     try {
-      await api(`pedidos/${p.codigo}`, { method: "POST", body: { accion: b.dataset.accion, origen } });
-      toast(b.dataset.accion === "procede" ? `Pedido ${p.codigo} confirmado ${DESDE[origen]}. El stock ya se actualizó.` : `Pedido ${p.codigo} cancelado. Se eliminará en 1 minuto y medio.`);
+      await api(`pedidos/${p.codigo}`, { method: "POST", body: { accion: b.dataset.accion, origen, ...(entrega ? { entrega } : {}) } });
+      toast(b.dataset.accion === "procede" ? `Pedido ${p.codigo} confirmado ${DESDE[origen]}.${entrega ? ` Entrega ${reservaTxt(entrega)}.` : ""} El stock ya se actualizó.` : `Pedido ${p.codigo} cancelado. Se eliminará en 1 minuto y medio.`);
     } catch (x) {
-      if (x.codigo === "sin_stock") await avisar("No hay stock virtual suficiente", `<p>El pedido sigue por confirmar y no se descontó nada.</p>${listaFaltan(x.data.faltan)}`);
+      if (x.codigo === "sin_cupo") await avisar("Ese bloque se llenó", "<p>Otro pedido tomó el último cupo de ese bloque. El pedido sigue por confirmar y no se descontó nada: vuelve a pulsar «Procede» y elige otro bloque.</p>");
+      else if (x.codigo === "bloque_pasado") await avisar("Ese bloque ya no da tiempo", "<p>Ya pasó la hora (con la preparación mínima). El pedido sigue por confirmar: vuelve a pulsar «Procede» y elige otro bloque.</p>");
+      else if (x.codigo === "sin_stock") await avisar("No hay stock virtual suficiente", `<p>El pedido sigue por confirmar y no se descontó nada.</p>${listaFaltan(x.data.faltan)}`);
       else if (x.codigo === "sin_stock_fisico") await avisar("No hay stock físico suficiente", `<p>El pedido sigue por confirmar y no se descontó nada. Registra una entrada en Stock › Físico o elige «Lo envía el proveedor».</p>${listaFaltan(x.data.faltan)}`);
       else toast(msg(x));
     }

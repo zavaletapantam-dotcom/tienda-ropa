@@ -172,8 +172,17 @@ export const REGLAS_ENTREGA_INICIAL = {
   v: 2, repartoDesde: "16:00", repartoHasta: "20:00", corteLocal: "16:00", cierre: "20:00", repartoDias: [0, 1, 2, 3, 4, 5, 6],
   corte: "15:00", ezzetaDias: [1, 2, 3, 4, 5, 6], remision: "17:00", shalomSale: "20:00", diasTransito: 1,
   llegaDesde: "12:00", llegaHasta: "15:00", shalomDias: [1, 2, 3, 4, 5, 6], diasProvincia: 2,
+  // Fase 2: cupos de reparto (sumando stock en tienda, por pedido y mixtos), bloques de hora y preparación mínima
+  cuposDia: 10, cuposBloque: 3, bloqueMin: 60, prepMin: 60, hoyCoordinado: true,
 };
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const minutosDe = h => { const [a, b] = String(h).split(":"); return (+a || 0) * 60 + (+b || 0); };
+/* Bloques de la jornada: ["16:00", "17:00", "18:00", "19:00"] */
+export const bloquesDe = r => {
+  const l = [];
+  for (let m = minutosDe(r.repartoDesde); m + r.bloqueMin <= minutosDe(r.repartoHasta); m += r.bloqueMin) l.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+  return l;
+};
 const HORAS_REGLA = ["repartoDesde", "repartoHasta", "corteLocal", "cierre", "corte", "remision", "shalomSale", "llegaDesde", "llegaHasta"];
 const DIAS_REGLA = ["repartoDias", "ezzetaDias", "shalomDias"];
 /* { reglas } si están bien, o { error, campo } con lo que no cuadra */
@@ -195,6 +204,15 @@ export function validarReglas(b) {
   if (r.corteLocal >= r.cierre) return { error: "cierre_invalido" };
   if (!(r.corte < r.remision && r.remision <= r.shalomSale)) return { error: "ezzeta_invalido" }; // corte → remisión → salida
   if (r.llegaDesde >= r.llegaHasta) return { error: "llegada_invalida" };
+  for (const [k, min, max] of [["cuposDia", 0, 200], ["cuposBloque", 1, 100], ["bloqueMin", 15, 240], ["prepMin", 0, 480]]) {
+    const n = Number(b[k]);
+    if (!Number.isInteger(n) || n < min || n > max) return { error: "cupos_invalidos", campo: k };
+    r[k] = n;
+  }
+  // Los bloques tienen que caber justos en la jornada de reparto (por ejemplo, de 4 a 8 p. m. en bloques de 60 minutos)
+  const jornada = minutosDe(r.repartoHasta) - minutosDe(r.repartoDesde);
+  if (jornada % r.bloqueMin) return { error: "bloques_invalidos" };
+  r.hoyCoordinado = b.hoyCoordinado !== false && b.hoyCoordinado !== 0 && b.hoyCoordinado !== "0";
   const ordenadas = {}; // siempre en el mismo orden que las iniciales (el historial se lee mejor)
   for (const k of Object.keys(REGLAS_ENTREGA_INICIAL)) ordenadas[k] = r[k];
   return { reglas: ordenadas };
@@ -209,6 +227,36 @@ export async function reglasEntrega(env, diasFeriados = 75) {
   let v = null; try { v = g.results[0] ? JSON.parse(g.results[0].valor) : null; } catch (_) { v = null; }
   const r = (v && validarReglas({ ...REGLAS_ENTREGA_INICIAL, ...v }).reglas) || { ...REGLAS_ENTREGA_INICIAL };
   return { ...r, feriados: fer.results };
+}
+
+/* Ocupación de los próximos días (para la tienda y el panel): { "2026-12-07": { cupos, bloqueados, total, r: { "16:00": 2 } } } */
+export async function ocupacion(env, dias = 21) {
+  const hasta = `+${Math.trunc(dias)} days`;
+  const [c, r] = await env.DB.batch([
+    env.DB.prepare("SELECT fecha, cupos, bloqueados FROM cupos_fecha WHERE fecha >= date('now', '-5 hours') AND fecha <= date('now', '-5 hours', ?)").bind(hasta),
+    env.DB.prepare(`SELECT fecha, bloque, COUNT(*) AS n FROM reservas WHERE fecha >= date('now', '-5 hours') AND fecha <= date('now', '-5 hours', ?)
+      GROUP BY fecha, bloque`).bind(hasta),
+  ]);
+  const o = {};
+  for (const x of c.results) {
+    let bl = []; try { bl = JSON.parse(x.bloqueados); } catch (_) { bl = []; }
+    o[x.fecha] = { ...(o[x.fecha] || {}), cupos: x.cupos, bloqueados: Array.isArray(bl) ? bl : [] };
+  }
+  for (const x of r.results) { const d = (o[x.fecha] ||= {}); (d.r ||= {})[x.bloque] = x.n; d.total = (d.total || 0) + x.n; }
+  return o;
+}
+/* Hoy en Perú: { fecha: "2026-12-07", min: minutos del día } */
+export const ahoraPeru = () => { const d = new Date(Date.now() - 5 * 36e5); return { fecha: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
+export const fechaReal = f => FECHA_OK.test(f || "") && new Date(f + "T12:00:00Z").toISOString().slice(0, 10) === f;
+/* Revisa un día y bloque de entrega: { fecha, bloque } o { error }. Los cupos los revisa la base al guardar (SIN_CUPO). */
+export function revisarReserva(e, reglas) {
+  if (!e || typeof e !== "object") return { error: "reserva_invalida" };
+  if (!fechaReal(e.fecha)) return { error: "reserva_invalida" };
+  if (!bloquesDe(reglas).includes(e.bloque)) return { error: "bloque_invalido" };
+  const hoy = ahoraPeru();
+  if (e.fecha < hoy.fecha || (e.fecha === hoy.fecha && minutosDe(e.bloque) < hoy.min + reglas.prepMin)) return { error: "bloque_pasado" };
+  return { fecha: e.fecha, bloque: e.bloque, excepcion: e.excepcion ? 1 : 0 };
 }
 
 export async function config(env) {

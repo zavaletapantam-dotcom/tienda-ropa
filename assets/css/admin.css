@@ -267,6 +267,11 @@ a.kpi:hover{border-color:var(--teal)}
 .ent__his li{display:grid;gap:3px;padding:12px 0;border-top:1px solid var(--line);font-size:14.5px}
 .ent__his li:first-child{border-top:0}
 .ent__his small{color:var(--muted);font-size:13.5px}
+.f__nota{font-size:13px;color:var(--muted)}
+/* Ocupación de los próximos días: un chip por bloque (reservas / cupo) */
+.ocu{display:flex;flex-wrap:wrap;gap:6px}
+.ocu .chip{height:26px;font-size:12.5px}
+.chip--bad{background:var(--bad-bg);color:var(--bad)}
 
 /* ---------- Tablas ---------- */
 .tbl{width:100%;border-collapse:collapse;font-size:15px}

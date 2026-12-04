@@ -4,7 +4,7 @@
 import {
   ErrorHttp, json, leerJson, texto, cifrarClave, verificarClave, sha256, crearSesion, leerSesion, cerrarSesion,
   limitar, ipDe, ctxStock, ctxFin, iso, cookie, borrarCookie, COOKIE, config, cumpleValido, efectoCupon, topePuntos,
-  reglasEntrega, validarReglas,
+  reglasEntrega, validarReglas, ocupacion, revisarReserva, bloquesDe, fechaReal, ahoraPeru,
 } from "./util.js";
 
 const HORAS_SESION = 12;
@@ -177,11 +177,11 @@ const purgarCancelados = env => env.DB.prepare(`DELETE FROM pedidos WHERE estado
 const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.procesado, a.nombre AS procesado_por, p.cliente_id,
     COALESCE(p.nombre, c.nombre) AS nombre, c.email, p.celular, p.entrega, p.distrito, p.direccion, p.referencia, p.destino, p.agencia,
     p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente, p.origen_stock, p.editado, e.nombre AS editado_por,
-    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega,
+    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega, p.eta_vista, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, rv.excepcion AS reserva_excepcion,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
     (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados
   FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por
-    LEFT JOIN admins d ON d.id = p.entregado_por`;
+    LEFT JOIN admins d ON d.id = p.entregado_por LEFT JOIN reservas rv ON rv.pedido_id = p.id`;
 const leerReglas = t => { try { return t ? JSON.parse(t) : null; } catch (_) { return null; } };
 async function conItems(env, pedidos) {
   if (!pedidos.length) return [];
@@ -197,6 +197,8 @@ async function conItems(env, pedidos) {
     editado: iso(p.editado), editado_por: p.editado_por,
     entregado: iso(p.entregado), entregado_por: p.entregado_por, // confirmado y ya entregado (lo marca el panel)
     reglas_entrega: leerReglas(p.reglas_entrega), // reglas de entrega vigentes cuando se aprobó (null: pedidos de antes)
+    reserva: p.reserva_fecha ? { fecha: p.reserva_fecha, bloque: p.reserva_bloque, excepcion: !!p.reserva_excepcion } : null, // día y bloque reservados
+    eta_vista: p.eta_vista || null, // día que vio el cliente al pedir
     elimina_en: p.elimina_en ?? null, // cancelado: segundos que faltan para que se borre solo
     // Cupón: aplicado (con su descuento) o "no_disponible" si el cliente lo quiso usar pero ya no servía
     // (canje: el cliente quiso canjear sus puntos en el carrito y no se pudo)
@@ -255,16 +257,24 @@ export async function procesarPedido({ env, request, params }) {
   }
   // Al aprobar, el pedido guarda las reglas de entrega de ese momento (con los feriados de las próximas semanas):
   // si después se cambian, su fecha estimada no se mueve
-  const reglas = b.accion === "procede" ? JSON.stringify(await reglasEntrega(env, 45)) : null;
+  const regl = b.accion === "procede" ? await reglasEntrega(env, 45) : null, reglas = regl ? JSON.stringify(regl) : null;
+  // Reserva de día y bloque (envío a domicilio): se guarda en la misma operación; si ya no hay cupo, no se confirma nada
+  let reserva = null;
+  if (b.accion === "procede" && b.entrega) {
+    reserva = revisarReserva(b.entrega, regl);
+    if (reserva.error) throw new ErrorHttp(400, reserva.error);
+  }
   let res;
   try {
     res = await env.DB.batch([
       ...ctxStock(env, "venta", { pedido: p.id, admin: a.id }),
       env.DB.prepare("UPDATE pedidos SET estado = ?, origen_stock = ?, procesado = datetime('now'), procesado_por = ?, reglas_entrega = ? WHERE id = ? AND estado = 'pendiente'").bind(b.accion, origen, a.id, reglas, p.id),
+      ...(reserva ? [env.DB.prepare("INSERT INTO reservas (pedido_id, fecha, bloque, excepcion, admin_id) VALUES (?, ?, ?, ?, ?)").bind(p.id, reserva.fecha, reserva.bloque, reserva.excepcion, a.id)] : []),
       ...ctxFin(env),
     ]);
   } catch (e) {
     const m = String(e.message);
+    if (/SIN_CUPO/.test(m)) throw new ErrorHttp(409, "sin_cupo");
     if (/CHECK constraint/i.test(m)) throw new ErrorHttp(409, "sin_stock", { faltan: [] });
     if (/PEDIDO_YA_PROCESADO/.test(m)) throw new ErrorHttp(409, "ya_procesado");
     throw e;
@@ -612,6 +622,78 @@ export async function guardarTope({ env, request }) {
     env.DB.prepare("SELECT COUNT(*) AS n FROM recompensas WHERE activa = 1 AND puntos > ?").bind(tope),
   ]);
   return json({ ok: true, tope, fuera: fuera.results[0].n });
+}
+
+/* POST /api/admin/pedidos/:codigo/reserva { fecha, bloque, excepcion } → reserva o cambia el día y bloque de un pedido confirmado
+   · { quitar: true } → libera su cupo. La base no deja pasar el cupo del día ni del bloque (SIN_CUPO). */
+export async function cambiarReserva({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  const p = await env.DB.prepare("SELECT id, estado FROM pedidos WHERE codigo = ?").bind(params[0]).first(); // se lee justo antes de escribir
+  if (!p) throw new ErrorHttp(404, "no_existe");
+  if (p.estado !== "procede") throw new ErrorHttp(409, "solo_confirmados", { estado: p.estado });
+  if (b.quitar === true) await env.DB.prepare("DELETE FROM reservas WHERE pedido_id = ?").bind(p.id).run();
+  else {
+    const r = revisarReserva(b, await reglasEntrega(env));
+    if (r.error) throw new ErrorHttp(400, r.error);
+    try {
+      await env.DB.prepare(`INSERT INTO reservas (pedido_id, fecha, bloque, excepcion, admin_id) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(pedido_id) DO UPDATE SET fecha = excluded.fecha, bloque = excluded.bloque, excepcion = excluded.excepcion, admin_id = excluded.admin_id`)
+        .bind(p.id, r.fecha, r.bloque, r.excepcion, a.id).run();
+    } catch (e) { if (/SIN_CUPO/.test(String(e.message))) throw new ErrorHttp(409, "sin_cupo"); throw e; }
+  }
+  const [pedido] = await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(p.id).all()).results);
+  return json({ ok: true, pedido });
+}
+
+/* GET /api/admin/cupos?dias=14 → ocupación por día (desde hoy): cupos, bloques cerrados, nota y los pedidos reservados */
+export async function cupos({ env, request, url }) {
+  await adminDe(env, request);
+  const dias = Math.min(60, Math.max(1, Math.trunc(+url.searchParams.get("dias") || 14)));
+  const { feriados: _f, ...reglas } = await reglasEntrega(env);
+  const [c, r] = await env.DB.batch([
+    env.DB.prepare("SELECT fecha, cupos, bloqueados, nota FROM cupos_fecha WHERE fecha >= date('now', '-5 hours') AND fecha <= date('now', '-5 hours', ?)").bind(`+${dias} days`),
+    env.DB.prepare(`SELECT rv.fecha, rv.bloque, rv.excepcion, p.codigo, COALESCE(p.nombre, cl.nombre) AS nombre, p.entregado FROM reservas rv
+      JOIN pedidos p ON p.id = rv.pedido_id LEFT JOIN clientes cl ON cl.id = p.cliente_id
+      WHERE rv.fecha >= date('now', '-5 hours') AND rv.fecha <= date('now', '-5 hours', ?) ORDER BY rv.fecha, rv.bloque, p.codigo`).bind(`+${dias} days`),
+  ]);
+  const dia = {};
+  for (const x of c.results) { let bl = []; try { bl = JSON.parse(x.bloqueados); } catch (_) {} dia[x.fecha] = { cupos: x.cupos, bloqueados: Array.isArray(bl) ? bl : [], nota: x.nota, reservas: [] }; }
+  for (const x of r.results) (dia[x.fecha] ||= { cupos: null, bloqueados: [], nota: null, reservas: [] }).reservas.push({ codigo: x.codigo, nombre: x.nombre, bloque: x.bloque, excepcion: !!x.excepcion, entregado: !!x.entregado });
+  return json({ ok: true, reglas, bloques: bloquesDe(reglas), hoy: ahoraPeru().fecha, dias, dia, ocupacion: await ocupacion(env, dias) });
+}
+
+/* POST /api/admin/cupos { fecha, cupos: número | null, bloqueados: ["16:00"], nota } → cupo especial o bloques cerrados de un día.
+   No deja bajar el cupo por debajo de las reservas que ya tiene, ni cerrar un bloque con reservas (primero hay que moverlas). */
+export async function guardarCupos({ env, request }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  if (!fechaReal(b.fecha)) throw new ErrorHttp(400, "fecha_invalida");
+  const { feriados: _f, ...reglas } = await reglasEntrega(env), bloques = bloquesDe(reglas);
+  const cuposDia = b.cupos === null || b.cupos === "" || b.cupos === undefined ? null : Number(b.cupos);
+  if (cuposDia !== null && !(Number.isInteger(cuposDia) && cuposDia >= 0 && cuposDia <= 200)) throw new ErrorHttp(400, "cupos_invalidos");
+  const bloqueados = [...new Set(Array.isArray(b.bloqueados) ? b.bloqueados : [])];
+  if (bloqueados.some(x => !bloques.includes(x))) throw new ErrorHttp(400, "bloque_invalido");
+  const nota = texto(b.nota, 120) || null;
+  // Se leen las reservas y lo guardado justo antes de escribir
+  const [res, ant] = await env.DB.batch([
+    env.DB.prepare("SELECT bloque, COUNT(*) AS n FROM reservas WHERE fecha = ? GROUP BY bloque").bind(b.fecha),
+    env.DB.prepare("SELECT fecha, cupos, bloqueados, nota FROM cupos_fecha WHERE fecha = ?").bind(b.fecha),
+  ]);
+  const total = res.results.reduce((s, x) => s + x.n, 0);
+  if (cuposDia !== null && cuposDia < total) throw new ErrorHttp(409, "cupos_bajo_reservas", { reservas: total });
+  const conReservas = res.results.find(x => bloqueados.includes(x.bloque));
+  if (conReservas) throw new ErrorHttp(409, "bloque_con_reservas", { bloque: conReservas.bloque, reservas: conReservas.n });
+  const despues = { fecha: b.fecha, cupos: cuposDia, bloqueados, nota };
+  const vacio = cuposDia === null && !bloqueados.length && !nota;
+  await env.DB.batch([
+    vacio ? env.DB.prepare("DELETE FROM cupos_fecha WHERE fecha = ?").bind(b.fecha)
+      : env.DB.prepare(`INSERT INTO cupos_fecha (fecha, cupos, bloqueados, nota, actualizado, admin_id) VALUES (?, ?, ?, ?, datetime('now'), ?)
+          ON CONFLICT(fecha) DO UPDATE SET cupos = excluded.cupos, bloqueados = excluded.bloqueados, nota = excluded.nota, actualizado = excluded.actualizado, admin_id = excluded.admin_id`)
+          .bind(b.fecha, cuposDia, JSON.stringify(bloqueados), nota, a.id),
+    historial(env, a.id, `Cupos del ${b.fecha}${nota ? ` (${nota})` : ""}`, ant.results[0] ? { cupos_fecha: { ...ant.results[0], bloqueados: JSON.parse(ant.results[0].bloqueados || "[]") } } : null, { cupos_fecha: vacio ? null : despues }),
+  ]);
+  return json({ ok: true, ...despues, vacio });
 }
 
 /* ---------- Entregas: reglas, feriados e historial de cambios ---------- */

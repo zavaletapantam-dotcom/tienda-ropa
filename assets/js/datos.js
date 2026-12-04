@@ -37,6 +37,12 @@ window.CONFIG = {
     llegaHasta: "15:00",         // …a 3 p. m.
     shalomDias: [1, 2, 3, 4, 5, 6],     // días que Shalom Nuevo Chimbote deja recoger por la tarde (domingos y feriados cierra a mediodía)
     diasProvincia: 2,            // provincia: días hasta la agencia Shalom del cliente (sale con el mismo corte y días de despacho)
+    // Fase 2: cupos de reparto a domicilio (suman stock en tienda, por pedido y mixtos) y bloques de hora
+    cuposDia: 10,                // entregas por día (un día puede tener otro cupo o bloques cerrados: panel → Entregas › Ocupación)
+    cuposBloque: 3,              // entregas por bloque
+    bloqueMin: 60,               // duración de cada bloque (de 4 a 8 p. m. → 4–5, 5–6, 6–7 y 7–8 p. m.)
+    prepMin: 60,                 // preparación mínima antes del bloque (aprobado a las 3:59 p. m. → bloque de 5 a 6 p. m.)
+    hoyCoordinado: true,         // «¿Lo necesitas hoy?»: entre la hora de compra local y el cierre se puede pedir entrega hoy por WhatsApp
     feriados: [],                // [{ f: "2026-12-08", ezzeta: 0, shalom: 0, reparto: 1 }] → los envía la base
   },
   recojoActivo: false,       // recojo en tienda: false = por ahora no se ofrece (para volver a ofrecerlo, cambiar a true)
@@ -466,7 +472,7 @@ window.SIZE_GUIDE = {
   var semana = function (n) { return new Date(n * DIA).getUTCDay(); };               // 0 = domingo
   window.diaPeru = function (t) { return diaNum(new Date(t).getTime()); };
   window.claveDia = function (t) { return clave(diaNum(new Date(t).getTime())); };
-  function completar(r) { var d = window.CONFIG.reglas, x = {}, k; for (k in d) x[k] = r[k] != null ? r[k] : d[k]; return x; }
+  function completar(r) { var d = window.CONFIG.reglas, x = {}, k; for (k in d) x[k] = r[k] != null ? r[k] : d[k]; for (k in r) if (!(k in x)) x[k] = r[k]; return x; }
   // ¿Ese día se puede? Si el día está en la lista de feriados, su excepción manda sobre el día de la semana
   function puede(R, n, dias, campo) {
     var k = clave(n), f = R.feriados || [];
@@ -474,19 +480,65 @@ window.SIZE_GUIDE = {
     return dias.indexOf(semana(n)) >= 0;
   }
   function siguiente(R, n, dias, campo) { for (var i = 0; i < 60; i++) if (puede(R, n + i, dias, campo)) return n + i; return n; }
-  function v2(t, tipo, envio, R) {
-    var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), franja = window.franjaTexto(R.repartoDesde, R.repartoHasta);
-    var reparte = function (n) { return siguiente(R, n, R.repartoDias, "reparto"); };
-    if (tipo === "almacen" && envio !== "provincia") { // stock en tienda, a domicilio
-      var antes = m < minutos(R.corteLocal), coordinar = !antes && m < minutos(R.cierre) && puede(R, hoy, R.repartoDias, "reparto");
-      return { v: 2, dia: new Date(diaIni(reparte(antes ? hoy : hoy + 1)) + 12 * H), franja: franja, limite: false, sale: null, coordinar: coordinar };
+  // ---------- Fase 2: bloques de hora y cupos ----------
+  // O = ocupación por día: { "2026-12-07": { cupos: null|número, bloqueados: ["16:00"], total: 4, r: { "16:00": 2 } } }
+  var hhmm = function (m) { return (m < 600 ? "0" : "") + Math.floor(m / 60) + ":" + (m % 60 < 10 ? "0" : "") + (m % 60); };
+  function bloques(R) { var l = [], b = +R.bloqueMin || 60; for (var m = minutos(R.repartoDesde); m + b <= minutos(R.repartoHasta); m += b) l.push(hhmm(m)); return l; }
+  function libres(R, O, k, bl) {
+    if (!O) return Infinity; // sin datos de ocupación (por ejemplo, la página no pudo leer la base): solo se ven horarios
+    var o = O[k] || {}, r = o.r || {};
+    if ((o.bloqueados || []).indexOf(bl) >= 0) return 0;
+    var dia = (o.cupos != null ? +o.cupos : +R.cuposDia) - (+o.total || 0), blo = +R.cuposBloque - (+r[bl] || 0);
+    return Math.max(0, Math.min(dia, blo));
+  }
+  // Días y bloques viables desde el día n: día de reparto, con cupo y, solo el primer día, bloques que empiezan desde «desdeMin»
+  function opciones(R, O, n, desdeMin, max) {
+    var out = [], bl = bloques(R);
+    for (var i = 0; i < 60 && out.length < max; i++) {
+      var d = n + i;
+      if (!puede(R, d, R.repartoDias, "reparto")) continue;
+      for (var j = 0; j < bl.length && out.length < max; j++) {
+        if (i === 0 && minutos(bl[j]) < desdeMin) continue;
+        var lib = libres(R, O, clave(d), bl[j]);
+        if (lib > 0) out.push({ n: d, clave: clave(d), bloque: bl[j], libres: lib, dia: new Date(diaIni(d) + 12 * H) });
+      }
     }
-    var disp = siguiente(R, hoy + (m >= minutos(R.corte) ? 1 : 0), R.ezzetaDias, "ezzeta"); // día en que se prepara y sale
-    var sale = new Date(diaIni(disp) + minutos(R.shalomSale) * MIN);
-    if (envio === "provincia") return { v: 2, dia: new Date(diaIni(disp + +R.diasProvincia) + 12 * H), franja: "", limite: false, sale: sale, coordinar: false };
-    var llega = disp + +R.diasTransito, recojo = siguiente(R, llega, R.shalomDias, "shalom"); // domingo o feriado: Shalom cierra a mediodía
-    return { v: 2, dia: new Date(diaIni(reparte(recojo)) + 12 * H), franja: franja, limite: false, sale: sale, coordinar: false,
-      llega: new Date(diaIni(llega) + minutos(R.llegaDesde) * MIN) };
+    return out;
+  }
+  window.bloquesEntrega = function (R) { return bloques(completar(R || window.CONFIG.reglas)); };
+  // Desde cuándo y desde qué hora se puede entregar un pedido a domicilio (antes de mirar los cupos)
+  function inicio(t, tipo, R, hoyPedido) {
+    var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), prep = +R.prepMin || 0;
+    if (tipo === "almacen") { // stock en tienda: hoy si se aprueba antes de la hora de compra local (o si se coordina hoy)
+      var hoyVale = hoyPedido ? m < minutos(R.cierre) : m < minutos(R.corteLocal);
+      return hoyVale ? { n: hoy, desde: m + prep } : { n: hoy + 1, desde: 0 };
+    }
+    var disp = siguiente(R, hoy + (m >= minutos(R.corte) ? 1 : 0), R.ezzetaDias, "ezzeta");
+    var recojo = siguiente(R, disp + +R.diasTransito, R.shalomDias, "shalom"); // domingo o feriado: Shalom cierra a mediodía
+    return { n: recojo, desde: minutos(R.llegaHasta) + prep, disp: disp }; // se recoge, se revisa y se empaca
+  }
+  /* Opciones de entrega a domicilio (día y bloque con cupo), para el panel al aprobar o cambiar una reserva.
+     op.excepcion = «entrega hoy coordinada» (stock en tienda, hasta el cierre) · op.desdeAhora = cualquier día desde ahora */
+  window.opcionesEntrega = function (desde, tipo, R, O, op) {
+    op = op || {}; R = completar(R || window.CONFIG.reglas);
+    var t = new Date(desde).getTime(), hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN);
+    var ini = op.desdeAhora ? { n: hoy, desde: m + (+R.prepMin || 0) } : inicio(t, tipo, R, op.excepcion);
+    return opciones(R, O === undefined ? window.CONFIG.ocupacion : O, ini.n, ini.desde, op.max || 40);
+  };
+  function v2(t, tipo, envio, R, O) {
+    var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), franja = window.franjaTexto(R.repartoDesde, R.repartoHasta);
+    if (envio === "provincia") {
+      var dp = siguiente(R, hoy + (m >= minutos(R.corte) ? 1 : 0), R.ezzetaDias, "ezzeta");
+      return { v: 2, dia: new Date(diaIni(dp + +R.diasProvincia) + 12 * H), franja: "", limite: false, sale: new Date(diaIni(dp) + minutos(R.shalomSale) * MIN), coordinar: false, bloque: null };
+    }
+    var ini = inicio(t, tipo, R, false), op = opciones(R, O, ini.n, ini.desde, 1)[0];
+    var n = op ? op.n : siguiente(R, ini.n, R.repartoDias, "reparto");
+    var r = { v: 2, dia: new Date(diaIni(n) + 12 * H), franja: franja, limite: false, coordinar: false, bloque: op ? op.bloque : null,
+      sale: tipo === "almacen" ? null : new Date(diaIni(ini.disp) + minutos(R.shalomSale) * MIN) };
+    // «¿Lo necesitas hoy?»: stock en tienda, entre la hora de compra local y el cierre, si hoy queda un bloque con cupo y tiempo
+    if (tipo === "almacen" && R.hoyCoordinado !== false && m >= minutos(R.corteLocal) && m < minutos(R.cierre) && puede(R, hoy, R.repartoDias, "reparto"))
+      r.coordinar = opciones(R, O, hoy, m + (+R.prepMin || 0), 1).some(function (x) { return x.n === hoy; });
+    return r;
   }
   function v1(t, tipo, envio, R) { // fórmula anterior: 24 horas desde el almacén; Shalom con corte y diasShalom
     R = R || V1;
@@ -499,8 +551,11 @@ window.SIZE_GUIDE = {
   window.fechaEntrega = function (desde, tipo, envio, reglas) {
     var t = new Date(desde).getTime();
     if (!isFinite(t)) return null;
+    // Sin reglas: las vigentes y los cupos de los próximos días (tienda y panel antes de aprobar). Con reglas guardadas: sin cupos
+    // (ese pedido ya tiene su reserva, o es anterior a los cupos)
+    var O = reglas === undefined ? window.CONFIG.ocupacion : null;
     if (reglas === undefined) reglas = window.CONFIG.reglas;
-    if (reglas && +reglas.v >= 2) return v2(t, tipo, envio, completar(reglas));
+    if (reglas && +reglas.v >= 2) return v2(t, tipo, envio, completar(reglas), O);
     return v1(t, tipo, envio, reglas);
   };
   // Entrega conjunta (pedidos mixtos): la fecha más tardía

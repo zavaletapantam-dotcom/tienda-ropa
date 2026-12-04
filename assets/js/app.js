@@ -118,6 +118,7 @@ const cuandoTxt = (f, envio, largo = false) => (f.limite ? `a más tardar ${diaT
 /* Frase para el cliente: «Recíbelo hoy, de 4 a 8 p. m.» · de 4 a 8 p. m. (se puede coordinar hoy): «Entrega estimada: mañana, …» */
 const recibeTxt = (f, envio = "domicilio") => (envio === "provincia" ? `Llega ${cuandoTxt(f, envio)}` : `${f.coordinar ? "Entrega estimada:" : "Recíbelo"} ${cuandoTxt(f, envio)}`);
 const fechaDe = (p, color, talla, cant = 1, envio = "domicilio") => fechaEntrega(ahora(), tipoDe(p, color, talla, cant), envio);
+const etaDe = f => (f && f.dia ? claveDia(f.dia) : undefined); // "2026-12-07": el día que ve el cliente
 /* Enlace para pedir la entrega hoy (solo entre la hora de compra local y el cierre) */
 const hoyLink = nombre => `<a class="ent-hoy" href="${waLink(`Hola ${C.store} 👋, ¿puedo recibir hoy mi pedido${nombre ? ` (${nombre})` : ""}? Quisiera consultar la disponibilidad.`)}" target="_blank" rel="noopener">¿Lo necesitas hoy? Consulta disponibilidad por WhatsApp</a>`;
 const tallaAria = (p, color, s) => `Talla ${s}, ${recibeTxt(fechaDe(p, color, s)).replace(/^Recíbelo/, "recíbelo").replace(/^Entrega/, "entrega")}`;
@@ -178,7 +179,7 @@ async function cargarVivo() {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
   try {
     const r = await fetch("/api/inicio", { cache: "no-store", credentials: "same-origin", signal: ctl.signal });
-    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; if (j.e) C.reglas = { ...C.reglas, ...j.e }; if (j.t) DESFASE = j.t - Date.now(); } // e = reglas de entrega del panel · t = hora del servidor
+    if (r.ok) { const j = await r.json(); aplicarCatalogo(j.c); if (j.s) SES = j.s; if (j.e) C.reglas = { ...C.reglas, ...j.e }; if (j.o) C.ocupacion = j.o; if (j.t) DESFASE = j.t - Date.now(); } // o = cupos ocupados de los próximos días // e = reglas de entrega del panel · t = hora del servidor
   } catch (_) {} finally { clearTimeout(t); }
 }
 /* Código de pedido (MS + 6 letras/números sin 0, O, 1 ni I): va en el mensaje de WhatsApp y en el panel */
@@ -1082,7 +1083,7 @@ function initCart() {
     try { localStorage.setItem(CO_KEY, JSON.stringify(o)); } catch (_) {}
     const codigo = nuevoCodigo();
     irAWhatsApp(waLink(orderMsg(o, codigo, cup)), {
-      codigo, origen: "carrito", datos: o,
+      codigo, origen: "carrito", datos: o, eta: o.entrega === "provincia" ? undefined : etaDe((entregaDelCarrito(o.entrega) || {}).f),
       items: cart.map(x => ({ slug: x.slug, color: x.color, talla: x.size, cantidad: x.qty })),
       ...(cup ? (cup.recompensa ? { canje: cup.recompensa } : { cupon: cup.codigo }) : {}),
     }, "Abriendo WhatsApp con tu pedido…");
@@ -1295,7 +1296,7 @@ function initQV() {
   guardSize($("#qvWa"), () => qv.size, $("#qvSizes"));
   $("#qvWa")._pedido = () => {
     const codigo = nuevoCodigo();
-    return { msg: productMsg(qv.p, { size: qv.size, color: qv.color, codigo }), ped: { codigo, origen: "producto", items: [{ slug: qv.p.slug, color: qv.color, talla: qv.size, cantidad: 1 }] } };
+    return { msg: productMsg(qv.p, { size: qv.size, color: qv.color, codigo }), ped: { codigo, origen: "producto", eta: etaDe(fechaDe(qv.p, qv.color, qv.size, 1)), items: [{ slug: qv.p.slug, color: qv.color, talla: qv.size, cantidad: 1 }] } };
   };
   $("#qvAdd").addEventListener("click", () => {
     if (!needSize(qv.size, $("#qvSizes"))) return;
@@ -1881,7 +1882,7 @@ function initProducto() {
   });
   if (!out) $("#pWa")._pedido = () => {
     const codigo = nuevoCodigo();
-    return { msg: productMsg(p, { ...state, codigo }), ped: { codigo, origen: "producto", items: [{ slug: p.slug, color: state.color, talla: state.size, cantidad: state.qty }] } };
+    return { msg: productMsg(p, { ...state, codigo }), ped: { codigo, origen: "producto", eta: etaDe(fechaDe(p, state.color, state.size, state.qty)), items: [{ slug: p.slug, color: state.color, talla: state.size, cantidad: state.qty }] } };
   };
   $$("[data-q]").forEach(b => b.addEventListener("click", () => {
     state.qty = Math.min(10, Math.max(1, state.qty + +b.dataset.q)); $("#pQty").textContent = state.qty; update();
@@ -2030,7 +2031,7 @@ function initPack() {
       a.href = complete ? waLink(msg("")) : "#"; a.setAttribute("aria-disabled", !complete);
       a._pedido = complete ? () => {
         const codigo = nuevoCodigo();
-        return { msg: msg(codigo), ped: { codigo, origen: "pack", items: sel.map(x => ({ slug: x.slug, color: x.color, talla: x.size, cantidad: 1 })) } };
+        return { msg: msg(codigo), ped: { codigo, origen: "pack", eta: etaDe(fPack), items: sel.map(x => ({ slug: x.slug, color: x.color, talla: x.size, cantidad: 1 })) } };
       } : null;
     });
   }
@@ -2104,7 +2105,10 @@ function seguimiento(p) {
   const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env, p.reglas || null) : null;
   const pasos = f && !f.sale ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
   const i = p.entregado ? pasos.length - 1 : !f || !f.sale || ahora() < f.sale ? 1 : 2;
+  const bl = p.reserva && p.reserva.bloque, blMin = +((p.reglas && p.reglas.bloqueMin) || C.reglas.bloqueMin || 60);
+  const finBl = bl ? (m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`)(minutosHora(bl) + blMin) : "";
   const nota = p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.`
+    : p.reserva ? punto(`Entrega programada: ${diaTxt(new Date(p.reserva.fecha + "T17:00:00Z"))}, ${franjaTexto(bl, finBl)}`)
     : !f ? "" : punto(`${env === "provincia" ? `Llegada estimada a tu agencia ${C.courier}` : "Entrega estimada"}: ${cuandoTxt({ ...f, franja: f.franja }, "domicilio", true)}`);
   return { pasos, i, actual: pasos[i], nota, hecho: !!p.entregado };
 }

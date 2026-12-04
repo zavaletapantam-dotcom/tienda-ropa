@@ -2,17 +2,18 @@
    Rutas públicas de la tienda: catálogo, sesión, pedidos, cuenta del cliente y Libro de Reclamaciones
    ========================================================= */
 import { ErrorHttp, json, leerJson, texto, leerSesion, cerrarSesion, limitar, ipDe, catalogo, config, iso, COOKIE, borrarCookie, cumpleValido,
-  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega } from "./util.js";
+  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega, ocupacion, fechaReal } from "./util.js";
 
 const googleListo = env => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 const r2 = n => Math.round(n * 100) / 100;
 
 /* GET /api/inicio → catálogo (precios, estado y stock) + sesión del cliente, en una sola llamada */
 export async function inicio({ env, request }) {
-  const [cat, cliente, e] = await Promise.all([catalogo(env), clienteActual(env, request), reglasEntrega(env)]);
+  const [cat, cliente, e, o] = await Promise.all([catalogo(env), clienteActual(env, request), reglasEntrega(env), ocupacion(env)]);
   const s = { google: googleListo(env), cliente };
   // e = reglas de entrega vigentes con los feriados cercanos (las cambia el panel) · t = hora del servidor (las fechas no dependen del reloj del celular)
-  return json(`{"c":${cat},"s":${JSON.stringify(s)},"e":${JSON.stringify(e)},"t":${Date.now()}}`);
+  // o = cupos ocupados de los próximos días (solo cantidades), para no prometer un día lleno
+  return json(`{"c":${cat},"s":${JSON.stringify(s)},"e":${JSON.stringify(e)},"o":${JSON.stringify(o)},"t":${Date.now()}}`);
 }
 
 async function clienteActual(env, request) {
@@ -92,12 +93,13 @@ export async function crearPedido({ env, request }) {
     const total = r2(subtotal - desc + (env_ || 0));
     return env.DB.batch([
       env.DB.prepare(`INSERT INTO pedidos (codigo, origen, cliente_id, nombre, celular, entrega, distrito, direccion, referencia, destino, agencia,
-          subtotal, descuento, envio, total, precio_pendiente, cupon_id, cupon_codigo, cupon_nombre, cupon_tipo, cupon_valor, cupon_desc)
-          VALUES (?, ?, (SELECT id FROM clientes WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          subtotal, descuento, envio, total, precio_pendiente, cupon_id, cupon_codigo, cupon_nombre, cupon_tipo, cupon_valor, cupon_desc, eta_vista)
+          VALUES (?, ?, (SELECT id FROM clientes WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(codigo, origen, ses ? ses.id : null, texto(d.nombre, 120), texto(d.celular, 30), entrega,
           entrega === "domicilio" ? texto(d.distrito, 60) : null, entrega === "domicilio" ? texto(d.direccion, 200) : null,
           entrega === "domicilio" ? texto(d.referencia, 200) : null, destino, agencia, subtotal, desc, env_, total, pendiente,
-          cup ? cup.id : null, codCupon, cup ? cup.nombre : canjeNombre, cup ? cup.tipo : null, cup ? cup.valor : null, cup ? cup.desc : 0),
+          cup ? cup.id : null, codCupon, cup ? cup.nombre : canjeNombre, cup ? cup.tipo : null, cup ? cup.valor : null, cup ? cup.desc : 0,
+          entrega !== "provincia" && fechaReal(b.eta) ? b.eta : null), // día de entrega que vio el cliente (para avisar si cambia al aprobar)
       ...items.map(i => env.DB.prepare(`INSERT INTO pedido_items (pedido_id, slug, nombre, color, talla, cantidad, precio)
           VALUES ((SELECT id FROM pedidos WHERE codigo = ?), ?, ?, ?, ?, ?, ?)`).bind(codigo, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio)),
     ]).then(() => total);
@@ -133,8 +135,8 @@ export async function cuenta({ env, request }) {
     env.DB.prepare("SELECT nombre, email, foto, promos, cumple, creado FROM clientes WHERE id = ?").bind(ses.id),
     env.DB.prepare(`SELECT p.id, p.codigo, p.creado, p.estado, p.origen, p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente,
         p.cupon_nombre, p.cupon_tipo, p.cupon_desc, (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos,
-        p.procesado, p.origen_stock, p.entrega, p.entregado, p.reglas_entrega
-      FROM pedidos p WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY p.creado DESC LIMIT 100`).bind(ses.id),
+        p.procesado, p.origen_stock, p.entrega, p.entregado, p.reglas_entrega, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque
+      FROM pedidos p LEFT JOIN reservas rv ON rv.pedido_id = p.id WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY p.creado DESC LIMIT 100`).bind(ses.id),
     env.DB.prepare("SELECT i.pedido_id, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY i.id").bind(ses.id),
     env.DB.prepare("SELECT COALESCE(SUM(total), 0) AS total, COUNT(*) AS n FROM pedidos WHERE cliente_id = ? AND estado = 'procede'").bind(ses.id),
     env.DB.prepare("SELECT COALESCE(SUM(cantidad), 0) AS saldo FROM puntos WHERE cliente_id = ?").bind(ses.id),
@@ -161,6 +163,7 @@ export async function cuenta({ env, request }) {
       // Seguimiento: cuándo se aprobó el pago, de dónde sale (almacén o proveedor), cómo se entrega y si ya se entregó
       aprobado: p.estado === "procede" ? iso(p.procesado) : null, sale_de: p.origen_stock, tipo_entrega: p.entrega, entregado: iso(p.entregado),
       reglas: (() => { try { return p.reglas_entrega ? JSON.parse(p.reglas_entrega) : null; } catch (_) { return null; } })(), // las de cuando se aprobó
+      reserva: p.reserva_fecha ? { fecha: p.reserva_fecha, bloque: p.reserva_bloque } : null, // día y bloque de entrega reservados
       items: porPedido[p.id] || [],
     })),
   });
