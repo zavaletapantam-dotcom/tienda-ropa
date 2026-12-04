@@ -63,6 +63,8 @@ function setPic(img, f, sizes = SZ.full) {
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const findProduct = slug => PRODUCTS.find(p => p.slug === slug);
 const catOf = slug => CATS.find(c => c.slug === slug);
+/* Categoría visible en la tienda: con prendas a la vista (las apagadas en el panel ya no están en PRODUCTS) o «Próximamente» (pronto: true) */
+const catVisible = c => !!c.pronto || PRODUCTS.some(p => p.cat === c.slug);
 const styleOf = slug => STYLES[slug];
 const lineOf = slug => LINES[slug];
 /* Nombre de la línea de un producto: "Bleesst", "Bassic" o "Maison × Uomo Cattivo" */
@@ -344,7 +346,7 @@ function renderLayout() {
       ${NAV.slice(2).map(([k, label, href]) => `<a href="${href}"${isActive(k) ? ' class="active"' : ""}>${label}<span aria-hidden="true">→</span></a>`).join("")}
       <a href="cuenta.html" class="js-acct${PAGE === "cuenta" ? " active" : ""}" hidden>Mi cuenta<span aria-hidden="true">→</span></a>
       <p class="drawer__label">Categorías</p>
-      ${Object.values(LINES).map(l => `<p class="drawer__sub">${esc(l.collab || l.name)}</p><div class="drawer__cats">${CATS.filter(c => c.linea === l.slug).map(c => `<a href="tienda.html?cat=${c.slug}">${esc(c.name)}</a>`).join("")}</div>`).join("")}
+      ${Object.values(LINES).map(l => `<p class="drawer__sub">${esc(l.collab || l.name)}</p><div class="drawer__cats">${CATS.filter(c => c.linea === l.slug && catVisible(c)).map(c => `<a href="tienda.html?cat=${c.slug}">${esc(c.name)}</a>`).join("")}</div>`).join("")}
       <div class="drawer__wa"><a class="btn-wa js-wa" href="#" target="_blank" rel="noopener">${I.wa}Hablar con un asesor</a><div class="socials-row">${socialLinks()}</div></div>
     </div>
   </div>`;
@@ -631,7 +633,7 @@ function cardHTML(p, opts) {
 function catCardHTML(c) {
   const list = PRODUCTS.filter(p => p.cat === c.slug), n = list.length;
   const cols = list.flatMap(p => p.colors), nc = cols.length;
-  const info = !n ? `<span>${c.cover ? "Próximamente" : "En producción"}</span>`
+  const info = !n ? `<span>Próximamente</span>`
     : `<span>${n > 1 ? `${n} modelos · ` : ""}${nc} ${nc === 1 ? "color" : "colores"}</span>${nc > 1 ? `<span class="cat__dots">${cols.slice(0, 8).map(k => `<i style="background:${k[1]}"></i>`).join("")}${nc > 8 ? `<small>+${nc - 8}</small>` : ""}</span>` : ""}`;
   // Sin portada propia (prendas en producción): tarjeta de color, nunca foto de otra marca
   return `<a href="tienda.html?cat=${c.slug}" class="cat${n ? "" : " cat--soon"}${c.cover ? "" : " cat--blank"}" style="--ph:${c.cover ? fotoColor(c.cover) : ""}">
@@ -1463,7 +1465,7 @@ function initColeccion() {
   remember(st.slug);
   const items = PRODUCTS.filter(p => p.estilo === st.slug);
   const deals = items.filter(p => p.deal);
-  const cats = CATS.filter(c => st.lines.includes(c.linea));
+  const cats = CATS.filter(c => st.lines.includes(c.linea) && catVisible(c));
   const catsWith = cats.filter(c => items.some(p => p.cat === c.slug));
   const off = Math.round(PACK.discount * 100);
 
@@ -1581,7 +1583,7 @@ function linesHTML(st, items) {
           </div>
           <div class="ln__about">
             <p>${esc(l.desc)}</p>
-            <ul>${CATS.filter(c => c.linea === slug).map(c => `<li><a href="tienda.html?cat=${c.slug}">${esc(c.name)}</a></li>`).join("")}</ul>
+            <ul>${CATS.filter(c => c.linea === slug && catVisible(c)).map(c => `<li><a href="tienda.html?cat=${c.slug}">${esc(c.name)}</a></li>`).join("")}</ul>
             ${alliesHTML(l)}
           </div>
         </div>

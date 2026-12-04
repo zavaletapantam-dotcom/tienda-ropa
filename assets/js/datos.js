@@ -79,44 +79,44 @@ window.STYLES = {
     panel: "luxury-negro-a.jpg",
     heroes: [
       { img: "luxury-negro-a.jpg", kicker: "Colección", title: "Martir Atelier", sub: "Prendas de mayor calidad, con cortes precisos y una construcción impecable." },
-      { img: "milano-lila-a.webp", kicker: "Maison × Uomo Cattivo", title: "Alta calidad", sub: "La colección creada junto a Uomo Cattivo." },
-      { img: "pclasico-beige-a.webp", kicker: "Atelier", title: "Cortes precisos", sub: "Abrigos, casacas y pantalones hechos para durar." },
+      { img: "business-verde-a.webp", kicker: "Maison × Uomo Cattivo", title: "Alta calidad", sub: "La colección creada junto a Uomo Cattivo." },
+      { img: "business-beige-a.webp", kicker: "Atelier", title: "Hechos para durar", sub: "Polos de alta calidad, con cortes precisos y acabados cuidados." },
     ],
     quote: "La calidad no se explica, se siente.",
     editorial: {
-      img: "bolonia-beige-c.webp", kicker: "El atelier", title: "Construcción impecable",
+      img: "business-negro-a.webp", kicker: "El atelier", title: "Construcción impecable",
       text: "Telas nobles, cortes precisos y acabados cuidados en cada costura. Martir Atelier es el lado más refinado de MAISON.",
     },
   },
 };
 
 /* Las líneas dentro de cada mundo. Badass = Bassic + Bleesst · Martir Atelier = Maison × Uomo Cattivo
-   allies = marcas con contrato de exclusividad (se muestran como "muy pronto" con su Instagram)
+   allies = (opcional) marcas con contrato de exclusividad: se muestran como "muy pronto" con su Instagram
    top = solo estas prendas (slugs) en el bloque de la línea, con su título; sin top se muestran todas */
 window.LINES = {
   bassic: {
     slug: "bassic", name: "Bassic", estilo: "badass", tagline: "Lo básico, siempre.",
-    desc: "Polos, poleras y buzos en colores enteros. Comodidad de todos los días, en 20/1 y 100% algodón.",
-    points: ["Polos", "Poleras", "Buzos", "Colores enteros", "Comodidad", "20/1, 100% algodón"],
-    allies: [{ name: "Ezzeta", ig: "ezzetacompany" }],
+    desc: "Poleras básicas, canguro y CR en 20/1 y 100% algodón, y la casaca básica. Colores enteros y comodidad de todos los días.",
+    points: ["Poleras básicas", "Poleras canguro", "Poleras CR", "Casaca básica", "Colores enteros", "20/1, 100% algodón"],
   },
   bleesst: {
     slug: "bleesst", name: "Bleesst", estilo: "badass", tagline: "El lado más atrevido.", logo: "assets/marcas/bleesst.svg?v=1",
-    desc: "Estampados, bordados, cortes y fusiones visuales en polos, jeans, casacas y poleras.",
-    points: ["Polos", "Jeans", "Casacas", "Poleras", "Estampados", "Bordados, cortes y fusiones visuales"],
-    allies: [{ name: "Ezzeta", ig: "ezzetacompany" }, { name: "Crepante", ig: "crepante" }],
+    desc: "Jeans con actitud: baggy, mom, cargo, ballom y clásicos. Muy pronto, jorts.",
+    points: ["Jean baggy", "Mom jean", "Baggy cargo", "Jean ballom", "Jean clásico", "Jorts (muy pronto)"],
   },
   "uomo-cattivo": {
     slug: "uomo-cattivo", name: "Uomo Cattivo", estilo: "martir", tagline: "La esencia de la alta calidad.", logo: "assets/marcas/mm.svg?v=1",
     collab: "Maison × Uomo Cattivo",
-    desc: "La colección de MAISON junto a Uomo Cattivo: polos, casacas, pantalones y más prendas de alta calidad.",
-    points: ["Polos", "Casacas", "Pantalones", "Y más prendas de la colección"],
+    desc: "La colección de polos de MAISON junto a Uomo Cattivo: Luxury, Monarca, Prime y Business, en alta calidad.",
+    points: ["Polos Luxury", "Polos Monarca", "Polos Prime", "Polos Business"],
   },
 };
 
 /* Categorías = las carpetas de prendas de la marca, cada una dentro de su línea.
    tipo: "top" (polos y poleras), "abajo" (jeans, joggers, pantalones), "abrigo" (casacas) → lo usa el Pack.
-   cover: foto de la tarjeta mientras la categoría no tenga productos cargados. */
+   cover: foto de la tarjeta mientras la categoría no tenga productos cargados.
+   La tienda solo muestra una categoría si tiene prendas visibles (las apagadas en el panel no cuentan) o si lleva pronto: true
+   («Próximamente», para los ingresos nuevos). Las demás siguen aquí para el panel: si se vuelve a encender una prenda, su categoría reaparece. */
 window.CATEGORIES = [
   /* BASSIC · lo básico, siempre */
   { slug: "polos-bassic",          name: "Polos Bassic",            linea: "bassic",       tipo: "top",    cover: null },
@@ -126,13 +126,14 @@ window.CATEGORIES = [
   { slug: "poleras-canguro",       name: "Poleras Canguro",         linea: "bassic",       tipo: "top",    cover: "canguro-verde-a.jpg" },
   { slug: "poleras-cr",            name: "Poleras CR",              linea: "bassic",      tipo: "top",    cover: "cr-verde-a.jpg" },
   { slug: "casacas-basicas",       name: "Casacas Básicas",         linea: "bassic",       tipo: "abrigo", cover: "basica-acero-a.png" },
-  { slug: "jean-clasicos",         name: "Jean Clásicos",           linea: "bassic",       tipo: "abajo",  cover: "clasico-negro-a.png" },
   /* BLEESST · el lado más atrevido */
+  { slug: "jean-clasicos",         name: "Jean Clásicos",           linea: "bleesst",      tipo: "abajo",  cover: "clasico-negro-a.png" },
   { slug: "casacas-bleesst",       name: "Casacas Bleesst",         linea: "bleesst",      tipo: "abrigo", cover: "bomber-verde-a.png" },
   { slug: "jean-baggy",            name: "Jean Baggy",              linea: "bleesst",      tipo: "abajo",  cover: "baggy-celeste-a.png" },
   { slug: "jean-ballom",           name: "Jean Ballom",             linea: "bleesst",      tipo: "abajo",  cover: "ballom-negro-a.png" },
   { slug: "mom-jean-street",       name: "Mom Jean Street",         linea: "bleesst",      tipo: "abajo",  cover: "mom-celeste-2-0-a.png" },
   { slug: "jogger-baggy-prime",    name: "Jogger Baggy Prime (Cargo)", linea: "bleesst",   tipo: "abajo",  cover: "cargo-beige-a.png" },
+  { slug: "jorts",                 name: "Jorts",                   linea: "bleesst",      tipo: "abajo",  cover: null, pronto: true }, // nuevo ingreso
   /* MAISON × UOMO CATTIVO · la esencia de la alta calidad */
   { slug: "polos-luxury",          name: "Polos Luxury",            linea: "uomo-cattivo", tipo: "top",    cover: "luxury-negro-a.jpg" },
   { slug: "polos-monarca",         name: "Polos Monarca",           linea: "uomo-cattivo", tipo: "top",    cover: "monarca-negro-a.jpg" },
@@ -141,6 +142,8 @@ window.CATEGORIES = [
   { slug: "polos-perfect-business",name: "Polos Perfect Business",  linea: "uomo-cattivo", tipo: "top",    cover: "business-verde-a.jpg" },
   { slug: "pantalon-clasico-cattivo", name: "Pantalón Clásico Cattivo", linea: "uomo-cattivo", tipo: "abajo", cover: "pclasico-beige-a.webp" },
   { slug: "pantalon-sastre",       name: "Pantalón Sastre",         linea: "uomo-cattivo", tipo: "abajo",  cover: "sastre-azul-a.webp" },
+  { slug: "polos-supremos",        name: "Polos Supremos",          linea: "uomo-cattivo", tipo: "top",    cover: null, pronto: true }, // nuevo ingreso
+  { slug: "polos-prime-v",         name: "Polos Prime V",           linea: "uomo-cattivo", tipo: "top",    cover: null, pronto: true }, // nuevo ingreso
 ];
 
 const TOPS = ["S", "M", "L", "XL"];
@@ -295,7 +298,7 @@ window.PRODUCTS = [
     sizes: TOPS, guide: "jacket-plus", guideImg: "medidas-jacket-plus.png",
     fit: "Regular fit",
     desc: "Casaca de cierre frontal con cuello camisero, bolsillos laterales y pretina y puños ajustados. Sobria y fácil de llevar." },
-  { slug: "jean-clasico", name: "Jean Clásico", estilo: "badass", linea: "bassic", cat: "jean-clasicos", price: 100, old: 140,
+  { slug: "jean-clasico", name: "Jean Clásico", estilo: "badass", linea: "bleesst", cat: "jean-clasicos", price: 100, old: 140,
     colors: [
       ["Negro", "#1A1A1A", ["clasico-negro-a.png", "clasico-negro-b.png", "clasico-negro-c.png"]],
       ["Azul marino", "#1D2433", ["clasico-azul-marino-a.png", "clasico-azul-marino-b.png"]],
