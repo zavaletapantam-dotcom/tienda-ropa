@@ -135,7 +135,7 @@ export async function cuenta({ env, request }) {
     env.DB.prepare("SELECT nombre, email, foto, promos, cumple, creado FROM clientes WHERE id = ?").bind(ses.id),
     env.DB.prepare(`SELECT p.id, p.codigo, p.creado, p.estado, p.origen, p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente,
         p.cupon_nombre, p.cupon_tipo, p.cupon_desc, (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos,
-        p.procesado, p.origen_stock, p.entrega, p.entregado, p.reglas_entrega, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque
+        p.procesado, p.origen_stock, p.entrega, p.entregado, p.reglas_entrega, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, p.seguimiento, p.reprogramado
       FROM pedidos p LEFT JOIN reservas rv ON rv.pedido_id = p.id WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY p.creado DESC LIMIT 100`).bind(ses.id),
     env.DB.prepare("SELECT i.pedido_id, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id WHERE p.cliente_id = ? AND p.estado <> 'cancelado' ORDER BY i.id").bind(ses.id),
     env.DB.prepare("SELECT COALESCE(SUM(total), 0) AS total, COUNT(*) AS n FROM pedidos WHERE cliente_id = ? AND estado = 'procede'").bind(ses.id),
@@ -164,6 +164,8 @@ export async function cuenta({ env, request }) {
       aprobado: p.estado === "procede" ? iso(p.procesado) : null, sale_de: p.origen_stock, tipo_entrega: p.entrega, entregado: iso(p.entregado),
       reglas: (() => { try { return p.reglas_entrega ? JSON.parse(p.reglas_entrega) : null; } catch (_) { return null; } })(), // las de cuando se aprobó
       reserva: p.reserva_fecha ? { fecha: p.reserva_fecha, bloque: p.reserva_bloque } : null, // día y bloque de entrega reservados
+      // Paso actual del pedido (lo marca el panel) y si hay una nueva fecha propuesta esperando su aceptación
+      paso: p.estado === "procede" ? p.seguimiento || (p.entregado ? "entregado" : "confirmado") : null, reprogramado: p.reprogramado || null,
       items: porPedido[p.id] || [],
     })),
   });

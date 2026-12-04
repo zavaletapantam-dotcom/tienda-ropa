@@ -272,6 +272,29 @@ a.kpi:hover{border-color:var(--teal)}
 .ocu{display:flex;flex-wrap:wrap;gap:6px}
 .ocu .chip{height:26px;font-size:12.5px}
 .chip--bad{background:var(--bad-bg);color:var(--bad)}
+/* Fase 3: pasos del pedido, historial, aviso por WhatsApp y Reparto del día */
+.ped__seg{flex-direction:column;align-items:stretch;gap:10px}
+.pseg{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.pseg li{padding:4px 10px;border-radius:14px;background:var(--mist-2);color:var(--muted);font-size:12.5px;font-weight:600}
+.pseg li.ok{background:var(--teal-3);color:var(--teal)}
+.pseg li.now{background:var(--teal);color:#fff}
+.ped__segtxt{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:0;font-size:14px}
+.ped__segtxt svg{width:17px;height:17px;flex:none;color:var(--teal)}
+.ped__segacts{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px}
+.ped__his{font-size:13.5px;color:var(--muted)}
+.ped__his summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.ped__his ul{margin:8px 0 0;padding-left:18px;display:grid;gap:4px}
+.wa-prev{margin:0 0 14px;padding:12px 14px;border-left:3px solid #25D366;background:var(--mist-2);border-radius:8px;font-size:14.5px;line-height:1.5;white-space:pre-wrap}
+.lista-dem{margin:0 0 14px;padding:0;list-style:none;display:grid;gap:6px;font-size:14.5px}
+.dlg__body .lista-dem li{display:block;line-height:1.5}
+.rep__bloque{margin-bottom:14px}
+.rep{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.rep__orden{display:grid;justify-items:center;gap:2px;font-size:14px}
+.arrow-btn{width:30px;height:26px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:14px;line-height:1}
+.arrow-btn:disabled{opacity:.35}
+.rep__info p{margin:0 0 3px;font-size:14.5px}
+.rep__acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+@media (max-width:640px){.rep{grid-template-columns:auto minmax(0,1fr)}.rep__acts{grid-column:1 / -1;justify-content:flex-start}}
 
 /* ---------- Tablas ---------- */
 .tbl{width:100%;border-collapse:collapse;font-size:15px}

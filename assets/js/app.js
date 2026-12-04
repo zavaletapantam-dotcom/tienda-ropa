@@ -2103,14 +2103,18 @@ function seguimiento(p) {
   // p.reglas = reglas de entrega que guardó el pedido al aprobarse (si cambian después, su fecha no se mueve)
   // null = pedido aprobado antes de que se guardaran reglas (fórmula anterior)
   const env = p.tipo_entrega || "domicilio", f = p.aprobado ? fechaEntrega(p.aprobado, p.sale_de === "almacen" ? "almacen" : "proveedor", env, p.reglas || null) : null;
-  const pasos = f && !f.sale ? ["Pago aprobado", "En preparación", "Entregado"] : ["Pago aprobado", "En preparación", "En traslado", "Entregado"];
-  const i = p.entregado ? pasos.length - 1 : !f || !f.sale || ahora() < f.sale ? 1 : 2;
+  // Fase 3: los pasos los marca el panel (p.paso); según de dónde sale y cómo se entrega
+  const flujo = flujoDe(p.sale_de, env), paso = p.paso || (p.entregado ? "entregado" : "confirmado"), hecho = paso === "entregado";
+  const pasos = flujo.map(k => pasoTxt(k, env, true)), i = Math.max(0, flujo.indexOf(paso));
   const bl = p.reserva && p.reserva.bloque, blMin = +((p.reglas && p.reglas.bloqueMin) || C.reglas.bloqueMin || 60);
   const finBl = bl ? (m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`)(minutosHora(bl) + blMin) : "";
-  const nota = p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.`
-    : p.reserva ? punto(`Entrega programada: ${diaTxt(new Date(p.reserva.fecha + "T17:00:00Z"))}, ${franjaTexto(bl, finBl)}`)
+  const cuandoRes = p.reserva ? `${diaTxt(new Date(p.reserva.fecha + "T17:00:00Z"))}, ${franjaTexto(bl, finBl)}` : "";
+  const porConfirmar = p.reprogramado === "pendiente" && !hecho && p.reserva;
+  const nota = hecho ? (p.entregado ? `Entregado ${diaTxt(new Date(p.entregado))}.` : "Entregado.")
+    : porConfirmar ? punto(`Te propusimos una nueva fecha: ${cuandoRes}`) + " Confírmanos por WhatsApp."
+    : p.reserva ? punto(`Entrega programada: ${cuandoRes}`)
     : !f ? "" : punto(`${env === "provincia" ? `Llegada estimada a tu agencia ${C.courier}` : "Entrega estimada"}: ${cuandoTxt({ ...f, franja: f.franja }, "domicilio", true)}`);
-  return { pasos, i, actual: pasos[i], nota, hecho: !!p.entregado };
+  return { pasos, i, actual: porConfirmar ? "Reprogramado" : pasoTxt(paso, env), nota, hecho };
 }
 /* Nombre del estado para las etiquetas: el paso del seguimiento si ya está confirmado */
 const estadoTxt = p => (seguimiento(p) || {}).actual || ESTADO_PEDIDO[p.estado] || p.estado;
@@ -2118,7 +2122,7 @@ function seguimientoHTML(p) {
   if (p.estado === "pendiente") return `<div class="seg"><p class="seg__nota">${I.clock}<span>Cuando se apruebe tu pago verás aquí la fecha estimada de entrega.</span></p></div>`;
   const s = seguimiento(p); if (!s) return "";
   return `<div class="seg${s.hecho ? " seg--ok" : ""}">
-    <ol class="seg__pasos" style="--n:${s.pasos.length}">${s.pasos.map((t, k) => `<li class="${k < s.i || s.hecho ? "is-ok" : k === s.i ? "is-now" : ""}"${k === s.i ? ' aria-current="step"' : ""}><i aria-hidden="true"></i><span>${t}</span></li>`).join("")}</ol>
+    <ol class="seg__pasos${s.pasos.length > 4 ? " seg__pasos--largo" : ""}" style="--n:${s.pasos.length}">${s.pasos.map((t, k) => `<li class="${k < s.i || s.hecho ? "is-ok" : k === s.i ? "is-now" : ""}"${k === s.i ? ' aria-current="step"' : ""}><i aria-hidden="true"></i><span>${t}</span></li>`).join("")}</ol>
     ${s.nota ? `<p class="seg__nota">${s.hecho ? I.checkc : I.truck}<span>${esc(s.nota)}</span></p>` : ""}
   </div>`;
 }

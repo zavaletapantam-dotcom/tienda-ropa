@@ -245,6 +245,14 @@ export async function ocupacion(env, dias = 21) {
   for (const x of r.results) { const d = (o[x.fecha] ||= {}); (d.r ||= {})[x.bloque] = x.n; d.total = (d.total || 0) + x.n; }
   return o;
 }
+/* Pasos de un pedido confirmado según de dónde sale y cómo se entrega (los mismos están en datos.js para la tienda y el panel) */
+export const FLUJOS = {
+  almacen: ["confirmado", "preparacion", "ruta", "entregado"],
+  proveedor: ["confirmado", "abastecimiento", "recibido", "preparacion", "ruta", "entregado"],
+  almacenProv: ["confirmado", "preparacion", "ruta", "entregado"],
+  proveedorProv: ["confirmado", "abastecimiento", "preparacion", "ruta", "entregado"],
+};
+export const flujoDe = (origen, entrega) => FLUJOS[(origen === "almacen" ? "almacen" : "proveedor") + (entrega === "provincia" ? "Prov" : "")];
 /* Hoy en Perú: { fecha: "2026-12-07", min: minutos del día } */
 export const ahoraPeru = () => { const d = new Date(Date.now() - 5 * 36e5); return { fecha: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;

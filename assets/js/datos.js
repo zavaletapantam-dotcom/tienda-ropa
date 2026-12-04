@@ -565,3 +565,20 @@ window.SIZE_GUIDE = {
     return r;
   };
 })();
+
+/* Pasos de un pedido confirmado (fase 3). Los marca el panel; el cliente los ve en Mis pedidos.
+   Stock en tienda: confirmado → en preparación → en ruta → entregado · Por pedido: + en abastecimiento y recibido (recogido en Shalom)
+   Provincia: sin «recibido»; «en ruta» = en camino a su agencia Shalom. (Los mismos están en servidor/util.js) */
+window.FLUJOS = {
+  almacen: ["confirmado", "preparacion", "ruta", "entregado"],
+  proveedor: ["confirmado", "abastecimiento", "recibido", "preparacion", "ruta", "entregado"],
+  almacenProv: ["confirmado", "preparacion", "ruta", "entregado"],
+  proveedorProv: ["confirmado", "abastecimiento", "preparacion", "ruta", "entregado"],
+};
+window.flujoDe = function (origen, entrega) { return window.FLUJOS[(origen === "almacen" ? "almacen" : "proveedor") + (entrega === "provincia" ? "Prov" : "")]; };
+window.PASOS = { confirmado: "Confirmado", abastecimiento: "En abastecimiento", recibido: "Recibido", preparacion: "En preparación", ruta: "En ruta", entregado: "Entregado" };
+window.PASOS_CORTOS = { confirmado: "Confirmado", abastecimiento: "Abastecimiento", recibido: "Recibido", preparacion: "Preparación", ruta: "En ruta", entregado: "Entregado" };
+window.pasoTxt = function (k, entrega, corto) {
+  if (k === "ruta" && entrega === "provincia") return corto ? "En camino" : "En camino a tu agencia";
+  return (corto ? window.PASOS_CORTOS : window.PASOS)[k] || k;
+};

@@ -4,7 +4,7 @@
 import {
   ErrorHttp, json, leerJson, texto, cifrarClave, verificarClave, sha256, crearSesion, leerSesion, cerrarSesion,
   limitar, ipDe, ctxStock, ctxFin, iso, cookie, borrarCookie, COOKIE, config, cumpleValido, efectoCupon, topePuntos,
-  reglasEntrega, validarReglas, ocupacion, revisarReserva, bloquesDe, fechaReal, ahoraPeru,
+  reglasEntrega, validarReglas, ocupacion, revisarReserva, bloquesDe, fechaReal, ahoraPeru, flujoDe,
 } from "./util.js";
 
 const HORAS_SESION = 12;
@@ -178,6 +178,7 @@ const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.proce
     COALESCE(p.nombre, c.nombre) AS nombre, c.email, p.celular, p.entrega, p.distrito, p.direccion, p.referencia, p.destino, p.agencia,
     p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente, p.origen_stock, p.editado, e.nombre AS editado_por,
     p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega, p.eta_vista, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, rv.excepcion AS reserva_excepcion,
+    p.seguimiento, p.reprogramado, p.recibio, p.orden_ruta,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
     (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados
   FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por
@@ -186,6 +187,11 @@ const leerReglas = t => { try { return t ? JSON.parse(t) : null; } catch (_) { r
 async function conItems(env, pedidos) {
   if (!pedidos.length) return [];
   const ids = pedidos.map(p => p.id);
+  // Historial de cada pedido (lo más reciente primero)
+  const eventos = {};
+  for (const ev of (await env.DB.prepare(`SELECT e.pedido_id, e.fecha, e.tipo, e.de, e.a, e.nota, ad.nombre AS admin FROM pedido_eventos e LEFT JOIN admins ad ON ad.id = e.admin_id
+      WHERE e.pedido_id IN (${ids.map(() => "?").join(", ")}) ORDER BY e.id DESC`).bind(...ids).all()).results)
+    (eventos[ev.pedido_id] ||= []).push({ fecha: iso(ev.fecha), tipo: ev.tipo, de: ev.de, a: ev.a, nota: ev.nota, admin: ev.admin });
   const items = (await env.DB.prepare(`SELECT i.pedido_id, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio, i.costo, v.stock, v.fisico
       FROM pedido_items i LEFT JOIN variantes v ON v.slug = i.slug AND v.color = i.color AND v.talla = i.talla
       WHERE i.pedido_id IN (${ids.map(() => "?").join(", ")}) ORDER BY i.id`).bind(...ids).all()).results;
@@ -199,6 +205,10 @@ async function conItems(env, pedidos) {
     reglas_entrega: leerReglas(p.reglas_entrega), // reglas de entrega vigentes cuando se aprobó (null: pedidos de antes)
     reserva: p.reserva_fecha ? { fecha: p.reserva_fecha, bloque: p.reserva_bloque, excepcion: !!p.reserva_excepcion } : null, // día y bloque reservados
     eta_vista: p.eta_vista || null, // día que vio el cliente al pedir
+    // Fase 3: paso actual (vacío = confirmado), reprogramación por confirmar, quién recibió y orden en la ruta del día
+    seguimiento: p.estado === "procede" ? p.seguimiento || (p.entregado ? "entregado" : "confirmado") : null,
+    reprogramado: p.reprogramado || null, recibio: p.recibio || null, orden_ruta: p.orden_ruta ?? null,
+    eventos: (eventos[p.id] || []).slice(0, 12),
     elimina_en: p.elimina_en ?? null, // cancelado: segundos que faltan para que se borre solo
     // Cupón: aplicado (con su descuento) o "no_disponible" si el cliente lo quiso usar pero ya no servía
     // (canje: el cliente quiso canjear sus puntos en el carrito y no se pudo)
@@ -295,8 +305,8 @@ export async function marcarEntregado({ env, request, params }) {
   if (!p) throw new ErrorHttp(404, "no_existe");
   if (p.estado !== "procede") throw new ErrorHttp(409, "solo_confirmados", { estado: p.estado });
   const r = b.entregado
-    ? await env.DB.prepare("UPDATE pedidos SET entregado = COALESCE(entregado, datetime('now')), entregado_por = COALESCE(entregado_por, ?) WHERE id = ? AND estado = 'procede'").bind(a.id, p.id).run()
-    : await env.DB.prepare("UPDATE pedidos SET entregado = NULL, entregado_por = NULL WHERE id = ? AND estado = 'procede'").bind(p.id).run();
+    ? await env.DB.prepare("UPDATE pedidos SET entregado = COALESCE(entregado, datetime('now')), entregado_por = COALESCE(entregado_por, ?), seguimiento = 'entregado' WHERE id = ? AND estado = 'procede'").bind(a.id, p.id).run()
+    : await env.DB.prepare("UPDATE pedidos SET entregado = NULL, entregado_por = NULL, recibio = NULL, seguimiento = CASE WHEN seguimiento = 'entregado' THEN 'ruta' ELSE seguimiento END WHERE id = ? AND estado = 'procede'").bind(p.id).run();
   if (!r.meta.changes) throw new ErrorHttp(409, "solo_confirmados");
   const [pedido] = await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(p.id).all()).results);
   return json({ ok: true, pedido });
@@ -624,6 +634,15 @@ export async function guardarTope({ env, request }) {
   return json({ ok: true, tope, fuera: fuera.results[0].n });
 }
 
+/* Guarda la reserva de un pedido: si ya tenía una, la cambia (la base la revisa sin contarla a ella misma); si no, la crea.
+   (Con «INSERT … ON CONFLICT» la base revisaba también la regla de reserva nueva y se contaba a sí misma: un día lleno
+   no dejaba mover un pedido a otro bloque del mismo día.) */
+const escribirReserva = (env, pedidoId, fecha, bloque, excepcion, adminId) => [
+  env.DB.prepare("UPDATE reservas SET fecha = ?, bloque = ?, excepcion = ?, admin_id = ? WHERE pedido_id = ?").bind(fecha, bloque, excepcion, adminId, pedidoId),
+  env.DB.prepare(`INSERT INTO reservas (pedido_id, fecha, bloque, excepcion, admin_id) SELECT ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM reservas WHERE pedido_id = ?)`).bind(pedidoId, fecha, bloque, excepcion, adminId, pedidoId),
+];
+
 /* POST /api/admin/pedidos/:codigo/reserva { fecha, bloque, excepcion } → reserva o cambia el día y bloque de un pedido confirmado
    · { quitar: true } → libera su cupo. La base no deja pasar el cupo del día ni del bloque (SIN_CUPO). */
 export async function cambiarReserva({ env, request, params }) {
@@ -636,14 +655,124 @@ export async function cambiarReserva({ env, request, params }) {
   else {
     const r = revisarReserva(b, await reglasEntrega(env));
     if (r.error) throw new ErrorHttp(400, r.error);
-    try {
-      await env.DB.prepare(`INSERT INTO reservas (pedido_id, fecha, bloque, excepcion, admin_id) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(pedido_id) DO UPDATE SET fecha = excluded.fecha, bloque = excluded.bloque, excepcion = excluded.excepcion, admin_id = excluded.admin_id`)
-        .bind(p.id, r.fecha, r.bloque, r.excepcion, a.id).run();
-    } catch (e) { if (/SIN_CUPO/.test(String(e.message))) throw new ErrorHttp(409, "sin_cupo"); throw e; }
+    try { await env.DB.batch(escribirReserva(env, p.id, r.fecha, r.bloque, r.excepcion, a.id)); }
+    catch (e) { if (/SIN_CUPO/.test(String(e.message))) throw new ErrorHttp(409, "sin_cupo"); throw e; }
   }
   const [pedido] = await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(p.id).all()).results);
   return json({ ok: true, pedido });
+}
+
+/* ---------- Fase 3: estados, reprogramar, aceptación, reparto y demoras ---------- */
+const evento = (env, pedidoId, adminId, tipo, de, a_, nota) =>
+  env.DB.prepare("INSERT INTO pedido_eventos (pedido_id, admin_id, tipo, de, a, nota) VALUES (?, ?, ?, ?, ?, ?)").bind(pedidoId, adminId, tipo, de ?? null, a_ ?? null, nota ?? null);
+const pedidoDe = async (env, codigo) => {
+  const p = await env.DB.prepare(`SELECT p.id, p.estado, p.origen_stock, p.entrega, p.seguimiento, p.entregado, rv.fecha AS rf, rv.bloque AS rb
+    FROM pedidos p LEFT JOIN reservas rv ON rv.pedido_id = p.id WHERE p.codigo = ?`).bind(codigo).first();
+  if (!p) throw new ErrorHttp(404, "no_existe");
+  if (p.estado !== "procede") throw new ErrorHttp(409, "solo_confirmados", { estado: p.estado });
+  return p;
+};
+const pedidoJson = async (env, id) => (await conItems(env, (await env.DB.prepare(`${PEDIDO_SQL} WHERE p.id = ?`).bind(id).all()).results))[0];
+
+/* POST /api/admin/pedidos/:codigo/estado { a: "siguiente" | "atras" | paso, recibio } → avanza (o deshace) el paso del pedido.
+   Se puede saltar hacia adelante (por ejemplo, «En ruta» desde Reparto). «Entregado» a domicilio pide quién recibió.
+   Si otra persona cambió el paso al mismo tiempo, no se pisa (estado_cambio). */
+export async function cambiarEstado({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  const p = await pedidoDe(env, params[0]); // se lee justo antes de escribir
+  const flujo = flujoDe(p.origen_stock, p.entrega), actual = p.seguimiento || (p.entregado ? "entregado" : "confirmado");
+  const i = Math.max(0, flujo.indexOf(actual));
+  const nuevo = b.a === "siguiente" ? flujo[i + 1] : b.a === "atras" ? flujo[i - 1] : flujo.indexOf(b.a) > i ? b.a : null;
+  if (!nuevo) throw new ErrorHttp(409, "estado_invalido", { actual });
+  const recibio = nuevo === "entregado" ? texto(b.recibio, 120) : null;
+  if (nuevo === "entregado" && p.entrega !== "provincia" && !recibio) throw new ErrorHttp(400, "falta_recibio");
+  const [r] = await env.DB.batch([
+    env.DB.prepare(`UPDATE pedidos SET seguimiento = ?,
+        entregado = CASE WHEN ? = 'entregado' THEN COALESCE(entregado, datetime('now')) ELSE NULL END,
+        entregado_por = CASE WHEN ? = 'entregado' THEN COALESCE(entregado_por, ?) ELSE NULL END,
+        recibio = CASE WHEN ? = 'entregado' THEN ? ELSE NULL END
+      WHERE id = ? AND estado = 'procede' AND COALESCE(seguimiento, CASE WHEN entregado IS NOT NULL THEN 'entregado' ELSE 'confirmado' END) = ?`)
+      .bind(nuevo, nuevo, nuevo, a.id, nuevo, recibio, p.id, actual),
+    evento(env, p.id, a.id, "estado", actual, nuevo, recibio ? `Recibió: ${recibio}` : null),
+  ]);
+  if (!r.meta.changes) throw new ErrorHttp(409, "estado_cambio");
+  return json({ ok: true, pedido: await pedidoJson(env, p.id) });
+}
+
+/* Mueve la reserva de un pedido a domicilio a otro día y bloque, y queda «reprogramado · por confirmar» con su motivo */
+async function reprogramarUno(env, adminId, codigo, b, reglas) {
+  const p = await pedidoDe(env, codigo);
+  if (p.entrega === "provincia" || p.entrega === "recojo") throw new ErrorHttp(409, "solo_domicilio");
+  if (p.seguimiento === "entregado" || p.entregado) throw new ErrorHttp(409, "ya_entregado");
+  const motivo = texto(b.motivo, 200);
+  if (!motivo || motivo.length < 3) throw new ErrorHttp(400, "falta_motivo_reprograma");
+  const r = revisarReserva(b, reglas);
+  if (r.error) throw new ErrorHttp(400, r.error);
+  try {
+    await env.DB.batch([
+      ...escribirReserva(env, p.id, r.fecha, r.bloque, 0, adminId),
+      env.DB.prepare("UPDATE pedidos SET reprogramado = 'pendiente', orden_ruta = NULL WHERE id = ? AND estado = 'procede'").bind(p.id),
+      evento(env, p.id, adminId, "reprograma", p.rf ? `${p.rf} ${p.rb}` : null, `${r.fecha} ${r.bloque}`, motivo),
+    ]);
+  } catch (e) { if (/SIN_CUPO/.test(String(e.message))) throw new ErrorHttp(409, "sin_cupo"); throw e; }
+  return p.id;
+}
+
+/* POST /api/admin/pedidos/:codigo/reprogramar { fecha, bloque, motivo } */
+export async function reprogramar({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request);
+  const id = await reprogramarUno(env, a.id, params[0], b, await reglasEntrega(env));
+  return json({ ok: true, pedido: await pedidoJson(env, id) });
+}
+
+/* POST /api/admin/pedidos/:codigo/aceptado → el cliente aceptó la nueva fecha */
+export async function reprogramacionAceptada({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const p = await pedidoDe(env, params[0]);
+  const [r] = await env.DB.batch([
+    env.DB.prepare("UPDATE pedidos SET reprogramado = 'aceptado' WHERE id = ? AND reprogramado = 'pendiente'").bind(p.id),
+    evento(env, p.id, a.id, "acepta", null, p.rf ? `${p.rf} ${p.rb}` : null, "El cliente aceptó la nueva fecha"),
+  ]);
+  if (!r.meta.changes) throw new ErrorHttp(409, "sin_reprogramacion");
+  return json({ ok: true, pedido: await pedidoJson(env, p.id) });
+}
+
+/* POST /api/admin/demora { motivo, cambios: [{ codigo, fecha, bloque }] } → reprograma varios pedidos (por ejemplo, porque Shalom se retrasó).
+   Cada pedido se guarda por separado: si uno ya no tiene cupo, los demás sí se guardan y se informa cuál falló. */
+export async function demora({ env, request }) {
+  const a = await adminDe(env, request);
+  const b = await leerJson(request, 60000);
+  const lista = Array.isArray(b.cambios) ? b.cambios.slice(0, 60) : [];
+  if (!lista.length) throw new ErrorHttp(400, "sin_cambios");
+  const reglas = await reglasEntrega(env), resultados = [];
+  for (const c of lista) {
+    try { await reprogramarUno(env, a.id, String(c.codigo || ""), { ...c, motivo: b.motivo }, reglas); resultados.push({ codigo: c.codigo, ok: true }); }
+    catch (e) { resultados.push({ codigo: c.codigo, ok: false, error: e.codigo || "error" }); }
+  }
+  return json({ ok: true, resultados });
+}
+
+/* GET /api/admin/reparto?fecha=AAAA-MM-DD → entregas a domicilio reservadas para ese día, por bloque y en el orden de la ruta */
+export async function reparto({ env, request, url }) {
+  await adminDe(env, request);
+  const fecha = fechaReal(url.searchParams.get("fecha")) ? url.searchParams.get("fecha") : ahoraPeru().fecha;
+  const filas = (await env.DB.prepare(`${PEDIDO_SQL} WHERE rv.fecha = ? ORDER BY rv.bloque, COALESCE(p.orden_ruta, 999), p.codigo`).bind(fecha).all()).results;
+  const { feriados: _f, ...reglas } = await reglasEntrega(env);
+  return json({ ok: true, fecha, bloques: bloquesDe(reglas), reglas, pedidos: await conItems(env, filas) });
+}
+
+/* POST /api/admin/ruta { fecha, orden: [codigo, …] } → orden de entrega del día (solo pedidos reservados ese día) */
+export async function ordenRuta({ env, request }) {
+  await adminDe(env, request);
+  const b = await leerJson(request);
+  if (!fechaReal(b.fecha)) throw new ErrorHttp(400, "fecha_invalida");
+  const orden = (Array.isArray(b.orden) ? b.orden : []).slice(0, 200).map(String);
+  if (!orden.length) return json({ ok: true });
+  await env.DB.batch(orden.map((codigo, i) => env.DB.prepare(`UPDATE pedidos SET orden_ruta = ? WHERE codigo = ?
+    AND id IN (SELECT pedido_id FROM reservas WHERE fecha = ?)`).bind(i + 1, codigo, b.fecha)));
+  return json({ ok: true });
 }
 
 /* GET /api/admin/cupos?dias=14 → ocupación por día (desde hoy): cupos, bloques cerrados, nota y los pedidos reservados */

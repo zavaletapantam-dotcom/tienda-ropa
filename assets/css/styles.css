@@ -1437,6 +1437,11 @@ img.fade.ok{opacity:1}
 .seg .seg__pasos .is-now i{border-color:var(--teal);box-shadow:0 0 0 4px #E1EFEC}
 .seg .seg__pasos .is-ok span,.seg .seg__pasos .is-now span{color:var(--ink)}
 .seg .seg__pasos .is-now span{font-weight:600}
+/* 5 o 6 pasos en el celular: se ven todos los puntos y solo el nombre del paso actual (los demás quedan para lectores de pantalla) */
+@media (max-width:640px){
+  .seg .seg__pasos--largo li span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .seg .seg__pasos--largo li.is-now span,.seg--ok .seg__pasos--largo li:last-child span{position:static;width:auto;height:auto;overflow:visible;clip:auto}
+}
 .seg__nota{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;font-weight:500;line-height:1.45;color:var(--teal)}
 .seg__nota svg{width:17px;height:17px;flex:none;margin-top:1px}
 .seg > .seg__nota:only-child{font-weight:400;color:var(--muted)}
