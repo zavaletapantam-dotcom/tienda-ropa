@@ -1498,7 +1498,7 @@ function initColeccion() {
     <div class="wrap">
       <a class="pack-cta__in" href="pack.html?estilo=${st.slug}">
         <span class="pack-cta__off">−${off}%</span>
-        <span class="pack-cta__txt"><small>Pack Deluxe · ${esc(st.name)}</small><b>Arma tu outfit de 3 prendas y ahorra ${off}%</b><em>Elige un polo, un pantalón y una casaca: el descuento se aplica solo.</em></span>
+        <span class="pack-cta__txt"><small>Pack Deluxe · ${esc(st.name)}</small><b>Arma tu outfit de 3 prendas y ahorra ${off}%</b><em>${st.slug === "badass" ? "Elige una polera, un jean y una casaca" : "Elige un polo, un pantalón y una casaca"}: el descuento se aplica solo.</em></span>
         <span class="btn btn--light">Armar mi pack <span>→</span></span>
       </a>
     </div>
