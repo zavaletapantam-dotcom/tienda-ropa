@@ -107,14 +107,14 @@ window.LINES = {
   },
   bleesst: {
     slug: "bleesst", name: "Bleesst", estilo: "badass", tagline: "El lado más atrevido.", logo: "assets/marcas/bleesst.svg?v=1",
-    desc: "Jeans con actitud: baggy, mom, cargo, ballom y clásicos. Muy pronto, jorts.",
-    points: ["Jean baggy", "Mom jean", "Baggy cargo", "Jean ballom", "Jean clásico", "Jorts (muy pronto)"],
+    desc: "Jeans con actitud: baggy, mom, cargo, ballom y clásicos, y los nuevos jorts.",
+    points: ["Jean baggy", "Mom jean", "Baggy cargo", "Jean ballom", "Jean clásico", "Jorts"],
   },
   "uomo-cattivo": {
     slug: "uomo-cattivo", name: "Uomo Cattivo", estilo: "martir", tagline: "La esencia de la alta calidad.", logo: "assets/marcas/mm.svg?v=1",
     collab: "Maison × Uomo Cattivo",
-    desc: "La colección de polos de MAISON junto a Uomo Cattivo: Luxury, Monarca, Prime y Business, en alta calidad.",
-    points: ["Polos Luxury", "Polos Monarca", "Polos Prime", "Polos Business"],
+    desc: "La colección de polos de MAISON junto a Uomo Cattivo: Luxury, Monarca, Prime, Prime V, Business y Supremo, en alta calidad.",
+    points: ["Polos Luxury", "Polos Monarca", "Polos Prime", "Polos Prime V", "Polos Business", "Polos Supremos"],
   },
 };
 
@@ -139,7 +139,7 @@ window.CATEGORIES = [
   { slug: "jean-ballom",           name: "Jean Ballom",             linea: "bleesst",      tipo: "abajo",  cover: "ballom-negro-a.png" },
   { slug: "mom-jean-street",       name: "Mom Jean Street",         linea: "bleesst",      tipo: "abajo",  cover: "mom-celeste-2-0-a.png" },
   { slug: "jogger-baggy-prime",    name: "Jogger Baggy Prime (Cargo)", linea: "bleesst",   tipo: "abajo",  cover: "cargo-beige-a.png" },
-  { slug: "jorts",                 name: "Jorts",                   linea: "bleesst",      tipo: "abajo",  cover: null, pronto: true }, // nuevo ingreso
+  { slug: "jorts",                 name: "Jorts",                   linea: "bleesst",      tipo: "abajo",  cover: "jort-cenizo-a.webp" },
   /* MAISON × UOMO CATTIVO · la esencia de la alta calidad */
   { slug: "polos-luxury",          name: "Polos Luxury",            linea: "uomo-cattivo", tipo: "top",    cover: "luxury-negro-a.jpg" },
   { slug: "polos-monarca",         name: "Polos Monarca",           linea: "uomo-cattivo", tipo: "top",    cover: "monarca-negro-a.jpg" },
@@ -148,8 +148,8 @@ window.CATEGORIES = [
   { slug: "polos-perfect-business",name: "Polos Perfect Business",  linea: "uomo-cattivo", tipo: "top",    cover: "business-verde-a.jpg" },
   { slug: "pantalon-clasico-cattivo", name: "Pantalón Clásico Cattivo", linea: "uomo-cattivo", tipo: "abajo", cover: "pclasico-beige-a.webp" },
   { slug: "pantalon-sastre",       name: "Pantalón Sastre",         linea: "uomo-cattivo", tipo: "abajo",  cover: "sastre-azul-a.webp" },
-  { slug: "polos-supremos",        name: "Polos Supremos",          linea: "uomo-cattivo", tipo: "top",    cover: null, pronto: true }, // nuevo ingreso
-  { slug: "polos-prime-v",         name: "Polos Prime V",           linea: "uomo-cattivo", tipo: "top",    cover: null, pronto: true }, // nuevo ingreso
+  { slug: "polos-supremos",        name: "Polos Supremos",          linea: "uomo-cattivo", tipo: "top",    cover: "supremo-vino-a.webp" },
+  { slug: "polos-prime-v",         name: "Polos Prime V",           linea: "uomo-cattivo", tipo: "top",    cover: "primev-acero-a.webp" },
 ];
 
 const TOPS = ["S", "M", "L", "XL"];
@@ -200,6 +200,20 @@ window.PRODUCTS = [
     sizes: TOPS, guide: "prime", guideImg: "medidas-prime.webp",
     fit: "Slim fit", material: "Gamuza pima, 100% algodón",
     desc: "Corte ajustado en pecho y hombros, suelto en la parte inferior. Doble cuello para que mantenga su forma, puños en ambas mangas para estilizar los brazos y etiqueta tejida de la marca como toque final." },
+  { slug: "polo-prime-v", name: "Polo Prime V", estilo: "martir", linea: "uomo-cattivo", cat: "polos-prime-v", price: 75, isNew: true, porColor: true,
+    colors: [
+      ["Negro", "#121212", ["primev-negro-a.webp", "primev-negro-b.webp", "primev-negro-c.webp"]],
+      ["Blanco", "#F4F4F2", ["primev-blanco-a.webp", "primev-blanco-b.webp", "primev-blanco-c.webp"]],
+      ["Arena", "#EBCB9E", ["primev-arena-a.webp", "primev-arena-b.webp", "primev-arena-c.webp"]],
+      ["Acero", "#3D6596", ["primev-acero-a.webp", "primev-acero-b.webp", "primev-acero-c.webp"]],
+      ["Caramel", "#B7784A", ["primev-caramel-a.webp", "primev-caramel-b.webp", "primev-caramel-c.webp"]],
+      ["Cemento", "#8ED2B6", ["primev-cemento-a.webp", "primev-cemento-b.webp", "primev-cemento-c.webp"]],
+      ["Melange", "#C8C8C8", ["primev-melange-a.webp", "primev-melange-b.webp", "primev-melange-c.webp", "primev-melange-d.webp"]],
+      ["Rojo vino", "#7B1B2E", ["primev-vino-a.webp", "primev-vino-b.webp", "primev-vino-c.webp"]],
+      ["Verde", "#3C4636", ["primev-verde-a.webp", "primev-verde-b.webp", "primev-verde-c.webp", "primev-verde-d.webp"]]],
+    sizes: TOPS, guide: "prime-v", guideImg: "medidas-prime-v.webp",
+    fit: "Slim fit",
+    desc: "El Polo Prime con cuello en V: ajustado en pecho y hombros y suelto en la parte inferior, con la etiqueta tejida de la marca en el cuello. Elegante y fácil de llevar." },
   { slug: "casaca-bolonia", name: "Casaca Bolonia", estilo: "martir", linea: "uomo-cattivo", cat: "casacas-cattivo", price: 130, old: 219, deal: true,
     colors: [
       ["Beige", "#C9B9A3", ["bolonia-beige-a.webp", "bolonia-beige-b.webp", "bolonia-beige-c.webp", "bolonia-beige-d.webp"]],
@@ -231,6 +245,18 @@ window.PRODUCTS = [
     sizes: TOPS, guide: "business", guideImg: "medidas-business.webp",
     fit: "Slim fit", material: "Tejido acanalado con elasticidad",
     desc: "Cuello alto tipo mock con acabado acanalado que da estructura y estilo. Las rayas verticales estilizan la figura y el tejido se ajusta al cuerpo. Costuras laterales, hombros limpios y basta con doble pespunte para mayor durabilidad." },
+  { slug: "polo-supremo", name: "Polo Supremo", estilo: "martir", linea: "uomo-cattivo", cat: "polos-supremos", price: 85, isNew: true, porColor: true,
+    colors: [
+      ["Negro", "#121212", ["supremo-negro-a.jpg"]],
+      ["Perla", "#ECE9E1", ["supremo-perla-a.jpg"]],
+      ["Beige", "#D6BD9F", ["supremo-beige-a.webp", "supremo-beige-b.webp", "supremo-beige-c.webp", "supremo-beige-d.webp"]],
+      ["Gárgola", "#7D7C7A", ["supremo-gargola-a.jpg"]],
+      ["Acero", "#1B2E4A", ["supremo-acero-a.webp", "supremo-acero-b.webp", "supremo-acero-c.webp", "supremo-acero-d.webp", "supremo-acero-e.webp"]],
+      ["Verde", "#25352B", ["supremo-verde-a.webp", "supremo-verde-b.webp", "supremo-verde-c.webp", "supremo-verde-d.webp", "supremo-verde-e.webp"]],
+      ["Vino", "#4C2532", ["supremo-vino-a.webp", "supremo-vino-b.webp", "supremo-vino-c.webp", "supremo-vino-d.webp", "supremo-vino-e.webp"]]],
+    sizes: TOPS, guide: "supremo", guideImg: "medidas-supremo.webp",
+    fit: "Oversize boxy",
+    desc: "Polo de corte boxy: amplio, de largo corto y con hombro caído. Cuello redondo acanalado y etiqueta estampada en el interior del cuello. Un básico con presencia, fácil de combinar." },
   /* ---------------- MAISON × UOMO CATTIVO · casacas y pantalones ---------------- */
   { slug: "pantalon-clasico-cattivo", name: "Pantalón Clásico Cattivo", estilo: "martir", linea: "uomo-cattivo", cat: "pantalon-clasico-cattivo", price: 100, old: 130, deal: true,
     colors: [
@@ -384,6 +410,15 @@ window.PRODUCTS = [
     sizes: BOTTOMS, guide: "jogger", guideImg: "medidas-jogger.png",
     fit: "Baggy fit cargo",
     desc: "Pantalón cargo de corte baggy con bolsillos laterales con tapa, pierna amplia y caída relajada. Funcional y cómodo para un look urbano." },
+  { slug: "jort", name: "Jort", estilo: "badass", linea: "bleesst", cat: "jorts", price: 100, isNew: true,
+    colors: [
+      ["Negro", "#222326", ["jort-negro-a.webp", "jort-negro-b.webp", "jort-negro-c.webp", "jort-negro-d.webp", "jort-negro-e.webp"]],
+      ["Cenizo", "#7A7C80", ["jort-cenizo-a.webp", "jort-cenizo-b.webp", "jort-cenizo-c.webp", "jort-cenizo-d.webp"]],
+      ["Vintage", "#66706F", ["jort-vintage-a.webp", "jort-vintage-b.webp", "jort-vintage-c.webp", "jort-vintage-d.webp"]],
+      ["Hielo", "#9AB6CF", ["jort-hielo-a.webp", "jort-hielo-b.webp", "jort-hielo-c.webp", "jort-hielo-d.webp"]]],
+    sizes: BOTTOMS, guide: "jort", guideImg: "medidas-jort.png",
+    fit: "Baggy fit",
+    desc: "Short de jean de corte amplio que llega a la rodilla, con cinco bolsillos y lavados lisos y vintage. Fresco para los días de calor sin perder el estilo urbano." },
 ];
 
 /* Las prendas con porColor se separan en un producto por color: slug "polo-luxury-negro", nombre "Polo Luxury Negro".
@@ -429,6 +464,9 @@ window.SIZE_GUIDE = {
   prime:    { head: ["Talla", "Largo", "Ancho", "Ancho hombro", "Hombro a hombro", "Diámetro manga"], rows: [["S", "67.5 – 69.5", "49.5 – 51.5", "12.5 – 14.5", "44 – 46", "14 – 16"], ["M", "68 – 70", "50 – 52", "13 – 15", "45 – 47", "15 – 17"], ["L", "68.5 – 70.5", "52 – 54", "13.5 – 15.5", "46 – 48", "16 – 18"], ["XL", "69 – 71", "53 – 55", "14 – 16", "47 – 49", "17 – 19"]] },
   monarca:  { head: ["Talla", "Largo", "Ancho", "Ancho hombro", "Hombro a hombro", "Diámetro manga"], rows: [["S", "65 – 67", "46 – 48", "13 – 15", "43 – 45", "14.5 – 16.5"], ["M", "66 – 68", "48 – 50", "13.5 – 15.5", "44 – 46", "15 – 17"], ["L", "67.5 – 69.5", "50 – 52", "14 – 16", "45 – 47", "15.5 – 17.5"], ["XL", "68.5 – 70.5", "52 – 54", "14.5 – 16.5", "46 – 49", "16 – 18"]] },
   business: { head: ["Talla", "Largo", "Ancho", "Ancho hombro", "Hombro a hombro", "Diámetro manga"], rows: [["S", "58 – 60", "44 – 46", "9 – 10", "34 – 36", "13 – 15"], ["M", "60 – 62", "46 – 48", "10 – 12", "36 – 38", "13 – 15"], ["L", "62 – 64", "48 – 50", "12 – 14", "38 – 40", "15 – 17"], ["XL", "64 – 66", "50 – 52", "14 – 16", "40 – 42", "17 – 18"]] },
+  "prime-v": { head: ["Talla", "Largo", "Ancho", "Ancho hombro", "Hombro a hombro"], rows: [["S", "68.5", "50.5", "13.5", "45"], ["M", "69", "51", "14", "46"], ["L", "69.5", "53", "14.5", "47"], ["XL", "70", "54", "15", "48"]] },
+  supremo:  { head: ["Talla", "Largo", "Ancho"], rows: [["S", "54 – 56", "60 – 62"], ["M", "57 – 58", "65 – 66"], ["L", "60 – 61", "67 – 68"], ["XL", "62 – 64", "71 – 72"]] },
+  jort:     { head: ["Talla", "Ancho cintura", "Ancho cadera", "Largo", "Ancho bota"], rows: [["28", "39 – 41", "45 – 47", "57 – 59", "31 – 33"], ["30", "41 – 43", "47 – 49", "59 – 61", "33 – 35"], ["32", "43 – 45", "49 – 51", "61 – 63", "35 – 37"], ["34", "45 – 47", "51 – 53", "63 – 65", "37 – 39"], ["36", "47 – 49", "53 – 55", "65 – 67", "39 – 41"]] },
   tops: { head: ["Talla", "Pecho", "Largo", "Hombro"], rows: [["S", "96 – 100", "68", "43"], ["M", "100 – 104", "70", "45"], ["L", "104 – 110", "72", "47"], ["XL", "110 – 116", "74", "49"]] },
   bottoms: { head: ["Talla", "Cintura", "Cadera", "Largo"], rows: [["28", "72 – 74", "92", "100"], ["30", "76 – 78", "96", "102"], ["32", "80 – 82", "100", "104"], ["34", "84 – 86", "104", "106"], ["36", "88 – 90", "108", "107"]] },
   shoes: { head: ["Talla", "Largo del pie"], rows: [["39", "25.0"], ["40", "25.7"], ["41", "26.4"], ["42", "27.0"], ["43", "27.7"]] },
