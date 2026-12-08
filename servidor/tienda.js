@@ -7,6 +7,28 @@ import { ErrorHttp, json, leerJson, texto, leerSesion, cerrarSesion, limitar, ip
 const googleListo = env => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 const r2 = n => Math.round(n * 100) / 100;
 
+/* ¿Estas prendas forman un Pack? Tantas prendas como pasos, una unidad de cada una, todas del mismo estilo y cada una
+   en un paso distinto según su tipo (top, abajo, abrigo). Los pasos y el tipo de cada categoría los guarda
+   "node tools/base.js sincronizar" en ajustes (config.pack), copiados de datos.js. */
+function esPack(items, cfg) {
+  const pk = cfg.pack;
+  if (!pk || !Array.isArray(pk.pasos) || !pk.cats) return items.length === cfg.packPasos && items.every(i => i.cantidad === 1); // config de antes de sincronizar
+  if (items.length !== pk.pasos.length || items.some(i => i.cantidad !== 1)) return false;
+  if (new Set(items.map(i => i.estilo)).size !== 1) return false;
+  const tipos = items.map(i => pk.cats[i.cat]), usado = pk.pasos.map(() => false);
+  const ubicar = k => {
+    if (k === tipos.length) return true;
+    for (let s = 0; s < pk.pasos.length; s++) {
+      if (usado[s] || !pk.pasos[s].includes(tipos[k])) continue;
+      usado[s] = true;
+      if (ubicar(k + 1)) return true;
+      usado[s] = false;
+    }
+    return false;
+  };
+  return ubicar(0);
+}
+
 /* GET /api/inicio → catálogo (precios, estado y stock) + sesión del cliente, en una sola llamada */
 export async function inicio({ env, request }) {
   const [cat, cliente, e, o] = await Promise.all([catalogo(env), clienteActual(env, request), reglasEntrega(env), ocupacion(env)]);
@@ -44,7 +66,7 @@ export async function crearPedido({ env, request }) {
   }
   if (!cant.size) throw new ErrorHttp(400, "sin_prendas");
   const claves = [...cant.keys()];
-  const filas = (await env.DB.prepare(`SELECT v.slug, v.color, v.talla, p.nombre, p.precio FROM variantes v JOIN productos p ON p.slug = v.slug
+  const filas = (await env.DB.prepare(`SELECT v.slug, v.color, v.talla, p.nombre, p.precio, p.estilo, p.cat FROM variantes v JOIN productos p ON p.slug = v.slug
       WHERE v.slug || '|' || v.color || '|' || v.talla IN (${claves.map(() => "?").join(", ")})`).bind(...claves).all()).results;
   if (filas.length !== claves.length) throw new ErrorHttp(400, "prenda_no_existe");
 
@@ -56,12 +78,15 @@ export async function crearPedido({ env, request }) {
     return { ...f, cantidad: n };
   });
   subtotal = r2(subtotal);
-  const descuento = origen === "pack" && items.length === cfg.packPasos && items.every(i => i.cantidad === 1) ? r2(subtotal * cfg.packDescuento) : 0;
+  // El descuento del Pack solo vale si de verdad es un Pack: una prenda de cada paso, del mismo estilo (lo revisa la base, no el navegador)
+  const descuento = origen === "pack" && esPack(items, cfg) ? r2(subtotal * cfg.packDescuento) : 0;
 
   // Datos de entrega (solo los pide el carrito)
   const d = origen === "carrito" && b.datos && typeof b.datos === "object" ? b.datos : {};
   const entrega = ["domicilio", "recojo", "provincia"].includes(d.entrega) ? d.entrega : null;
   if (origen === "carrito" && (!entrega || !texto(d.nombre))) throw new ErrorHttp(400, "faltan_datos");
+  // Recojo en tienda apagado (CONFIG.recojoActivo = false): la página no lo ofrece, así que nadie puede pedirlo a mano para no pagar envío
+  if (entrega === "recojo" && cfg.recojo === false) throw new ErrorHttp(400, "entrega_no_disponible");
   const envio = entrega === "domicilio" ? (subtotal >= cfg.gratisDesde ? 0 : cfg.envio) : entrega === "recojo" ? 0 : null;
   const destino = entrega === "provincia" ? [d.distP, d.prov, d.dep].map(x => texto(x, 60)).filter(Boolean).join(", ") || null : null;
   const agencia = entrega === "provincia" ? texto(d.agencia, 150) || (texto(d.agenciaAlt, 150) ? "Sin agencia cerca, prefiere: " + texto(d.agenciaAlt, 150) : null) : null;
@@ -285,7 +310,8 @@ export async function foto({ env, params }) {
   const f = await env.DB.prepare("SELECT tipo, datos FROM fotos_clientes WHERE token = ?").bind(params[0]).first();
   if (!f) return new Response("No existe", { status: 404, headers: { "cache-control": "no-store" } });
   const bin = Uint8Array.from(atob(f.datos), ch => ch.charCodeAt(0));
-  return new Response(bin, { headers: { "content-type": f.tipo, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+  return new Response(bin, { headers: { "content-type": f.tipo, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox" } }); // es solo una imagen: aunque alguien la abra suelta, no puede ejecutar nada
 }
 
 /* DELETE /api/cuenta → elimina la cuenta: se borran sus datos, su foto, sus puntos y cupones, y su historial deja de estar ligado a la persona.
@@ -317,6 +343,9 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 export async function crearReclamo({ env, request }) {
   await limitar(env, "reclamo:" + ipDe(request), 5, 60);
   const b = await leerJson(request);
+  // Trampas para robots: «web» es un campo invisible que una persona nunca llena, y «ms» es cuánto tardó en llenar la hoja
+  // (nadie escribe una hoja de reclamación en menos de 3 segundos). Al robot se le contesta como a un dato mal puesto.
+  if (texto(b.web) || !(Number(b.ms) >= 3000)) throw new ErrorHttp(400, "datos_invalidos");
   const v = {
     tipo: b.tipo, nombre: texto(b.nombre, 120), documento_tipo: b.documento_tipo, documento: texto(b.documento, 20),
     domicilio: texto(b.domicilio, 200), telefono: texto(b.telefono, 30), email: texto(b.email, 254), menor: b.menor === true ? 1 : 0,

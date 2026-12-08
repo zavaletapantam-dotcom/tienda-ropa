@@ -2465,6 +2465,7 @@ async function initMiCuenta() {
    ========================================================= */
 function initLibro() {
   const form = $("#libroForm"); if (!form) return;
+  const abierto = Date.now(); // cuánto tarda en llenarla: el servidor rechaza las hojas «llenadas» en menos de 3 segundos (robots)
   const hoy = () => new Date().toLocaleString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   $("#lFecha").textContent = hoy();
   $("#lMenor").addEventListener("change", e => { $("#lApoW").hidden = !e.target.checked; });
@@ -2485,7 +2486,7 @@ function initLibro() {
     if (malos.length) return marcar(malos);
     $("#lEnviar").disabled = true;
     try {
-      const r = await fetch("/api/reclamos", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...d, monto: d.monto === "" ? null : +d.monto }) });
+      const r = await fetch("/api/reclamos", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...d, monto: d.monto === "" ? null : +d.monto, web: v("mx_campo"), ms: Date.now() - abierto }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) { if (j.campos) return marcar(j.campos); throw new Error(j.error); }
       const fecha = new Date(j.fecha).toLocaleString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });

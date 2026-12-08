@@ -52,9 +52,18 @@ export function efectoCupon(c, { subtotal, descuento = 0, entrega, envio }) {
 
 /* ---------- Cookies (siempre HttpOnly + Secure) ---------- */
 export const COOKIE = { admin: "__Host-ms_admin", cliente: "__Host-ms_cliente", oauth: "__Host-ms_oauth" };
+const decodificar = v => { try { return decodeURIComponent(v); } catch (_) { return v; } }; // una cookie mal escrita no tumba la página
 export const leerCookies = request => Object.fromEntries((request.headers.get("cookie") || "").split(/;\s*/).filter(Boolean).map(c => {
-  const i = c.indexOf("="); return [c.slice(0, i), decodeURIComponent(c.slice(i + 1))];
+  const i = c.indexOf("="); return [c.slice(0, i), decodificar(c.slice(i + 1))];
 }));
+
+/* ---------- Panel admin: vive en una dirección secreta ----------
+   ADMIN_RUTA es un secreto de Cloudflare (nunca va en el código ni en git). El panel solo se abre en maison.pe/<ADMIN_RUTA>
+   y la API del panel solo responde si la página le manda esa misma ruta (cabecera x-panel). Sin ADMIN_RUTA, el panel está apagado. */
+export const rutaPanel = env => {
+  const r = String((env && env.ADMIN_RUTA) || "").trim().replace(/^\/+|\/+$/g, "");
+  return /^[a-z0-9][a-z0-9-]{11,63}$/.test(r) ? r : null;
+};
 export const cookie = (nombre, valor, { maxAge, sameSite = "Lax" } = {}) =>
   `${nombre}=${encodeURIComponent(valor)}; Path=/; HttpOnly; Secure; SameSite=${sameSite}${maxAge != null ? `; Max-Age=${maxAge}` : ""}`;
 export const borrarCookie = (nombre, sameSite = "Lax") => cookie(nombre, "", { maxAge: 0, sameSite });
@@ -115,11 +124,15 @@ export async function limitar(env, clave, max, minutos) {
 }
 
 /* ---------- Catálogo para la página: precios, estado y stock cargado ---------- */
-/* Se arma una vez y se guarda; cualquier cambio de productos o stock sube catalogo_ver (disparadores) y se rearma. */
+/* Se arma una vez y se guarda; cualquier cambio de productos o stock sube catalogo_ver (disparadores) y se rearma.
+   El stock que ve el público llega hasta TOPE_PUBLICO (lo máximo que se pide de una talla): la tienda solo necesita
+   saber si hay y si alcanza; las cantidades exactas del almacén se ven solo en el panel.
+   FORMATO cambia cuando cambia lo que se guarda: así el catálogo guardado con la forma anterior se rearma solo. */
+const TOPE_PUBLICO = 20, FORMATO = "f2";
 export async function catalogo(env) {
   const g = await env.DB.prepare(`SELECT (SELECT valor FROM ajustes WHERE clave = 'catalogo_ver') AS ver,
       (SELECT valor FROM ajustes WHERE clave = 'catalogo_hecho') AS hecho, (SELECT valor FROM ajustes WHERE clave = 'catalogo') AS json`).first();
-  if (g && g.json && g.hecho === g.ver) return g.json;
+  if (g && g.json && g.hecho === `${g.ver}/${FORMATO}`) return g.json;
   const [ver, prod, vars, ocu] = await env.DB.batch([
     env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'catalogo_ver'"),
     env.DB.prepare("SELECT slug, precio, precio_antes, estado FROM productos"),
@@ -130,9 +143,9 @@ export async function catalogo(env) {
   for (const r of prod.results) out.p[r.slug] = { precio: r.precio, antes: r.precio_antes, estado: r.estado, stock: {} };
   for (const r of vars.results) {
     const s = out.p[r.slug]; if (!s) continue;
-    if (r.stock != null) (s.stock[r.color] ||= {})[r.talla] = r.stock;
-    // Stock físico (almacén de Chimbote): la tienda lo usa para «Entrega en 24 horas»
-    if (r.fisico > 0) ((s.fisico ||= {})[r.color] ||= {})[r.talla] = r.fisico;
+    if (r.stock != null) (s.stock[r.color] ||= {})[r.talla] = Math.min(r.stock, TOPE_PUBLICO);
+    // Stock físico (almacén de Chimbote): la tienda lo usa para la fecha de entrega
+    if (r.fisico > 0) ((s.fisico ||= {})[r.color] ||= {})[r.talla] = Math.min(r.fisico, TOPE_PUBLICO);
   }
   // Colores apagados en el panel (Stock): la página no los muestra
   for (const r of ocu.results) { const s = out.p[r.slug]; if (s) (s.ocultos ||= []).push(r.color); }
@@ -142,7 +155,7 @@ export async function catalogo(env) {
     env.DB.prepare(`INSERT INTO ajustes (clave, valor) SELECT 'catalogo', ? WHERE (SELECT valor FROM ajustes WHERE clave = 'catalogo_ver') = ?
       ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`).bind(txt, v),
     env.DB.prepare(`INSERT INTO ajustes (clave, valor) SELECT 'catalogo_hecho', ? WHERE (SELECT valor FROM ajustes WHERE clave = 'catalogo_ver') = ?
-      ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`).bind(v, v),
+      ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`).bind(`${v}/${FORMATO}`, v),
   ]);
   return txt;
 }

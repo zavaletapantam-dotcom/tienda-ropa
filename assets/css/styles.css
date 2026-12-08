@@ -1477,6 +1477,8 @@ img.fade.ok{opacity:1}
    MI CUENTA · perfil con Puntos MAISON (celular: una sola tarjeta · computadora: perfil arriba y dos columnas)
    ========================================================= */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* Campo trampa del Libro de Reclamaciones: invisible para las personas, los robots lo llenan */
+.hp{position:absolute!important;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
 .pf-sec{padding:clamp(16px,3vw,40px) 0 clamp(40px,6vw,80px)}
 .pf{display:grid;gap:26px}
 .pf-box{border:1px solid var(--line);border-radius:16px;padding:20px 14px 18px;background:var(--bg)}

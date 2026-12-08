@@ -38,12 +38,22 @@ function datos() {
   return ctx.window;
 }
 
+/* Reglas que el servidor revisa por su cuenta (no se fía del navegador): envío, si el recojo en tienda está activo
+   y el Pack (qué tipo de prenda va en cada paso y el tipo de cada categoría) */
+function configTienda(W) {
+  return {
+    envio: W.CONFIG.envio, gratisDesde: W.CONFIG.envioGratisDesde, recojo: !!W.CONFIG.recojoActivo,
+    packDescuento: W.PACK.discount, packPasos: W.PACK.steps.length,
+    pack: { pasos: W.PACK.steps.map(s => s.tipos), cats: Object.fromEntries(W.CATEGORIES.filter(c => c.tipo).map(c => [c.slug, c.tipo])) },
+  };
+}
+
 function sincronizar() {
   const W = datos(), P = W.PRODUCTS;
   const prod = P.map((p, i) => `(${[p.slug, p.name, p.base || null, p.estilo, p.linea, p.cat, i, p.price ?? null, p.old ?? null].map(q).join(", ")})`);
   const vars = [];
   P.forEach(p => p.colors.forEach((c, ci) => p.sizes.forEach((t, ti) => vars.push([p.slug, c[0], t, ci * 100 + ti]))));
-  const config = { envio: W.CONFIG.envio, gratisDesde: W.CONFIG.envioGratisDesde, packDescuento: W.PACK.discount, packPasos: W.PACK.steps.length };
+  const config = configTienda(W);
   const sql = [
     // Productos: lo nuevo entra con el precio de datos.js; lo que ya estaba conserva precio y estado
     `INSERT INTO productos (slug, nombre, base, estilo, linea, cat, orden, precio, precio_antes) VALUES\n${prod.join(",\n")}\n` +
@@ -59,8 +69,18 @@ function sincronizar() {
   ejecutarSQL(sql, "sincronizar");
 }
 
+/* Dirección secreta del panel (la misma que el secreto ADMIN_RUTA de Cloudflare). Solo está en _hoja/ruta-panel.txt,
+   que no se sube a git: así el código público no dice dónde está el panel. */
+function rutaPanel() {
+  const f = path.join(ROOT, "_hoja", "ruta-panel.txt");
+  const r = fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().replace(/^\/+|\/+$/g, "") : "";
+  if (!/^[a-z0-9][a-z0-9-]{11,63}$/.test(r)) { console.error("Falta la dirección del panel en _hoja/ruta-panel.txt"); process.exit(1); }
+  return r;
+}
+
 function invitar(nombre) {
   if (!nombre || nombre.startsWith("--")) { console.error('Falta el nombre: node tools/base.js invitar "Nombre" --real'); process.exit(1); }
+  const ruta = rutaPanel(); // antes de crear la invitación: sin la dirección del panel el enlace no serviría
   const token = crypto.randomBytes(32).toString("base64url");
   const resumen = crypto.createHash("sha256").update(token).digest("hex");
   ejecutarSQL(`INSERT INTO invitaciones (token, nombre, expira) VALUES (${q(resumen)}, ${q(nombre)}, datetime('now', '+48 hours'));`, "invitar");
@@ -68,7 +88,7 @@ function invitar(nombre) {
   const dir = path.join(ROOT, "_hoja"), f = path.join(dir, "accesos-admin.txt");
   fs.mkdirSync(dir, { recursive: true });
   const vence = new Date(Date.now() + 48 * 3600e3).toLocaleString("es-PE", { timeZone: "America/Lima" });
-  fs.appendFileSync(f, `${nombre} (${destino}) · vence ${vence} · sirve una sola vez\n${D.web}/admin#activar=${token}\n\n`);
+  fs.appendFileSync(f, `${nombre} (${destino}) · vence ${vence} · sirve una sola vez\n${D.web}/${ruta}#activar=${token}\n\n`);
   console.log(`Enlace de activación para ${nombre} guardado en ${f}`);
 }
 

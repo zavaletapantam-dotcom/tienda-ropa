@@ -2,7 +2,7 @@
    API de MAISON: todas las rutas /api/... pasan por aquí
    El código de cada ruta está en /servidor (tienda, google y admin).
    ========================================================= */
-import { json, ErrorHttp } from "../../servidor/util.js";
+import { json, ErrorHttp, rutaPanel } from "../../servidor/util.js";
 import * as tienda from "../../servidor/tienda.js";
 import * as google from "../../servidor/google.js";
 import * as admin from "../../servidor/admin.js";
@@ -69,6 +69,13 @@ const RUTAS = [
 
 export async function onRequest(ctx) {
   const { request } = ctx, url = new URL(request.url);
+  const NO_EXISTE = () => json({ ok: false, error: "no_existe" }, 404);
+  // La API del panel solo existe para quien abrió el panel en su dirección secreta (la página la manda en la cabecera x-panel).
+  // A cualquier otro se le contesta igual que a una ruta que no existe: ni siquiera se entera de que hay un panel.
+  if (url.pathname.startsWith("/api/admin/")) {
+    const ruta = rutaPanel(ctx.env);
+    if (!ruta || request.headers.get("x-panel") !== ruta) return NO_EXISTE();
+  }
   // Cambios (POST, PATCH, DELETE) solo desde la propia tienda; los del panel y la cuenta además llevan la cabecera x-maison
   if (request.method !== "GET") {
     const origen = request.headers.get("origin");
@@ -89,5 +96,5 @@ export async function onRequest(ctx) {
       return json({ ok: false, error: "error_interno" }, 500);
     }
   }
-  return json({ ok: false, error: "no_existe" }, 404);
+  return NO_EXISTE();
 }

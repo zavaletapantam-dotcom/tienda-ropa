@@ -8,10 +8,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Panel admin: no aparece en buscadores ni se guarda en el navegador
-/admin
-  X-Robots-Tag: noindex, nofollow
-  Cache-Control: no-store
-/admin.html
-  X-Robots-Tag: noindex, nofollow
-  Cache-Control: no-store
+# Seguridad de los archivos que se entregan tal cual (fotos, letras, estilos y código).
+# Las páginas, la API y el panel reciben las suyas (incluida la CSP) en functions/_middleware.js.
+# El panel admin ya no es un archivo: vive en una dirección secreta (ver functions/_middleware.js).
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY

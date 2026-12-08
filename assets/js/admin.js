@@ -1,5 +1,6 @@
 /* =========================================================
-   MAISON — panel admin (https://maison.pe/admin)
+   MAISON — panel admin. Vive en una dirección secreta de maison.pe (secreto ADMIN_RUTA en Cloudflare;
+   copia local en _hoja/ruta-panel.txt). maison.pe/admin ya no existe.
    Productos, colores, tallas y fotos: los mismos de la tienda (datos.js y fotos.js).
    Stock, precios, estado, pedidos, clientes y reclamos: la base de datos (API /api/admin).
    Lo que se guarda aquí se ve en la tienda en el momento.
@@ -92,12 +93,14 @@ const I = {
 /* ---------- API ---------- */
 const fallo = (codigo, data = {}) => Object.assign(new Error(codigo), { codigo, data });
 let YO = null;
+/* La dirección secreta en la que se abrió el panel: la API del panel solo responde si se la mandan (cabecera x-panel) */
+const PANEL = location.pathname.split("/").filter(Boolean)[0] || "";
 async function api(ruta, { method = "GET", body } = {}) {
   let r;
   try {
     r = await fetch("/api/admin/" + ruta, {
       method, credentials: "same-origin", cache: "no-store",
-      headers: { "x-maison": "1", ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { "x-maison": "1", "x-panel": PANEL, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (_) { throw fallo("sin_conexion"); }
@@ -255,7 +258,7 @@ async function pantallaActivar(token) {
   catch (e) {
     limpiar();
     $("#app").innerHTML = `<div class="gate"><div class="gate__box"><div class="gate__logo">${logoSVG("stacked")}</div>
-      <h1>Enlace no válido</h1><p class="gate__lead">${esc(msg(e))}</p><a class="btn btn--pri btn--full" href="admin.html">Ir a entrar</a></div></div>`;
+      <h1>Enlace no válido</h1><p class="gate__lead">${esc(msg(e))}</p><a class="btn btn--pri btn--full" href="${esc(location.pathname)}">Ir a entrar</a></div></div>`;
     return;
   }
   $("#app").innerHTML = `<div class="gate"><form class="gate__box" id="fAct" novalidate>
@@ -2287,8 +2290,10 @@ function imprimir(x, respuesta) {
     h3{font-size:14px;margin:22px 0 8px;padding-bottom:6px;border-bottom:1px solid #ccc}dl{display:grid;grid-template-columns:210px 1fr;gap:6px 16px;font-size:13px;margin:0}dt{color:#555}dd{margin:0;white-space:pre-wrap}</style></head>
     <body><h1>Libro de Reclamaciones · Hoja ${esc(x.numero)}</h1><p>MAISON · ${esc(C.titular)} · RUC ${esc(C.ruc)} · ${esc(C.domicilioLegal)}</p>
     ${hojaHTML(x).replace(/<div class="hoja">|<\/div>/g, "")}<h3>Respuesta del proveedor</h3><dl><dt>Respuesta</dt><dd>${esc(respuesta || "Pendiente")}</dd></dl>
-    <script>window.onload=()=>print()<\/script></body></html>`);
+    </body></html>`);
   w.document.close();
+  // Se imprime desde aquí: la hoja nueva hereda la CSP del panel, que no deja correr <script> escritos en la página
+  w.focus(); setTimeout(() => w.print(), 150);
 }
 
 /* =========================================================
