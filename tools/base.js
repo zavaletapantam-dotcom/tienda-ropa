@@ -42,7 +42,7 @@ function datos() {
    y el Pack (qué tipo de prenda va en cada paso y el tipo de cada categoría) */
 function configTienda(W) {
   return {
-    envio: W.CONFIG.envio, gratisDesde: W.CONFIG.envioGratisDesde, recojo: !!W.CONFIG.recojoActivo,
+    envio: W.CONFIG.envio, gratisPrendas: W.CONFIG.envioGratisPrendas, retoPuntos: W.CONFIG.reto.puntos, recojo: !!W.CONFIG.recojoActivo,
     packDescuento: W.PACK.discount, packPasos: W.PACK.steps.length,
     pack: { pasos: W.PACK.steps.map(s => s.tipos), cats: Object.fromEntries(W.CATEGORIES.filter(c => c.tipo).map(c => [c.slug, c.tipo])) },
   };

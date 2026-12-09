@@ -2,7 +2,7 @@
    Rutas públicas de la tienda: catálogo, sesión, pedidos, cuenta del cliente y Libro de Reclamaciones
    ========================================================= */
 import { ErrorHttp, json, leerJson, texto, leerSesion, cerrarSesion, limitar, ipDe, catalogo, config, iso, COOKIE, borrarCookie, cumpleValido,
-  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega, ocupacion, fechaReal } from "./util.js";
+  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega, ocupacion, fechaReal, envioGratis } from "./util.js";
 
 const googleListo = env => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 const r2 = n => Math.round(n * 100) / 100;
@@ -87,7 +87,8 @@ export async function crearPedido({ env, request }) {
   if (origen === "carrito" && (!entrega || !texto(d.nombre))) throw new ErrorHttp(400, "faltan_datos");
   // Recojo en tienda apagado (CONFIG.recojoActivo = false): la página no lo ofrece, así que nadie puede pedirlo a mano para no pagar envío
   if (entrega === "recojo" && cfg.recojo === false) throw new ErrorHttp(400, "entrega_no_disponible");
-  const envio = entrega === "domicilio" ? (subtotal >= cfg.gratisDesde ? 0 : cfg.envio) : entrega === "recojo" ? 0 : null;
+  const prendas = items.reduce((s, i) => s + i.cantidad, 0);
+  const envio = entrega === "domicilio" ? (envioGratis(cfg, prendas) ? 0 : cfg.envio) : entrega === "recojo" ? 0 : null;
   const destino = entrega === "provincia" ? [d.distP, d.prov, d.dep].map(x => texto(x, 60)).filter(Boolean).join(", ") || null : null;
   const agencia = entrega === "provincia" ? texto(d.agencia, 150) || (texto(d.agenciaAlt, 150) ? "Sin agencia cerca, prefiere: " + texto(d.agenciaAlt, 150) : null) : null;
 

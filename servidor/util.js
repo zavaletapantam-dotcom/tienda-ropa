@@ -282,8 +282,11 @@ export function revisarReserva(e, reglas) {
 
 export async function config(env) {
   const r = await env.DB.prepare("SELECT valor FROM ajustes WHERE clave = 'config'").first();
-  return r ? JSON.parse(r.valor) : { envio: 10, gratisDesde: 200, packDescuento: 0.2, packPasos: 3 };
+  return r ? JSON.parse(r.valor) : { envio: 10, gratisPrendas: 2, packDescuento: 0.2, packPasos: 3 };
 }
+/* Envío a domicilio gratis llevando cfg.gratisPrendas prendas o más (cada unidad cuenta). Si la base aún guarda la
+   regla antigua por monto (gratisDesde), vale la nueva: 2 prendas, igual que la página */
+export const envioGratis = (cfg, prendas) => prendas >= (+cfg.gratisPrendas || 2);
 
 /* Fecha de la base (UTC "AAAA-MM-DD HH:MM:SS") → ISO para el navegador */
 export const iso = f => (f ? f.replace(" ", "T") + "Z" : null);

@@ -313,7 +313,7 @@ function renderLayout() {
   const top = `
   ${SPRITE}
   <div class="topbar" aria-hidden="true"><div class="topbar__track">${[
-    C.recojoActivo ? "Envío a domicilio o recojo en tienda" : "Envío a domicilio y a provincia", `Envío gratis desde ${money(C.envioGratisDesde)}`, "Badass y Martir Atelier",
+    C.recojoActivo ? "Envío a domicilio o recojo en tienda" : "Envío a domicilio y a provincia", `Envío gratis desde ${C.envioGratisPrendas} prendas`, "Badass y Martir Atelier",
     "Atención personalizada por WhatsApp", `Cambios hasta ${C.diasCambio} días después`,
   ].map(t => `<span>${t}</span>`).join("").repeat(2)}</div></div>
   <header class="header" id="header">
@@ -427,6 +427,7 @@ function renderLayout() {
       <div class="cart__head"><h2 id="cartTitle">Tu carrito <small id="cartN"></small></h2><button class="icon-btn" type="button" data-cart-close aria-label="Cerrar carrito">${I.close}</button></div>
       <div class="cart__list" id="cartList"></div>
       <div class="cart__foot" id="cartFoot">
+        <div class="cart__gratis" id="cartGratis" hidden></div>
         <div class="cart__row"><span>Subtotal</span><b id="cartSub"></b></div>
         <div class="cart__row cart__row--save" id="cartSaveRow"><span>Estás ahorrando</span><b id="cartSave"></b></div>
         <p class="cart__ent" id="cartEnt" hidden></p>
@@ -475,6 +476,7 @@ function renderLayout() {
           <div class="cart__row co__cuprow" id="coCupRow" hidden><span id="coCupTxt">Cupón</span><b id="coCupMonto"></b></div>
           <div class="cart__row"><span>Envío</span><b id="coShipCost"></b></div>
           <div class="cart__row co__total"><span>Total</span><b id="coTotal"></b></div>
+          <p class="co__gratis" id="coGratis" hidden></p>
         </div>
         <button type="submit" class="btn-wa">${I.wa}Enviar pedido por WhatsApp</button>
         <p class="co__legal">Tus datos se usan solo para gestionar tu pedido. <a href="privacidad.html">Ver Política de privacidad</a></p>
@@ -523,7 +525,7 @@ function renderLayout() {
 const socialLinks = () => [["instagram", "Instagram", I.insta], ["facebook", "Facebook", I.fb], ["tiktok", "TikTok", I.tiktok]]
   .filter(([k]) => C.social[k] && C.social[k] !== "#").map(([k, n, ic]) => `<a href="${C.social[k]}" target="_blank" rel="noopener" aria-label="${n}">${ic}</a>`).join("");
 const PAGOS = "Tarjeta de débito, Yape, Plin y transferencia de cualquier banco";
-const envioTxt = () => `${money(C.envio)} · gratis desde ${money(C.envioGratisDesde)}`;
+const envioTxt = () => `${money(C.envio)} · gratis desde ${C.envioGratisPrendas} prendas`;
 /* Opción de entrega del checkout: solo se ve el título; el detalle se despliega al elegirla */
 function coOptHTML(value, icon, title, lines) {
   return `<label class="co__opt"><input type="radio" name="entrega" value="${value}"><span class="co__ic">${icon}</span><span class="co__t"><b>${title}</b><span class="co__d"><span><span class="co__dl">${lines.map(x => `<span>${x}</span>`).join("")}</span></span></span></span><span class="co__chk" aria-hidden="true"></span></label>`;
@@ -543,7 +545,7 @@ function fillConfig() {
   const v = {
     store: C.store, email: C.email, city: C.city, hours: C.hours, whatsapp: waPretty(), tagline: C.tagline,
     titular: C.titular, ruc: C.ruc, domicilioLegal: C.domicilioLegal,
-    envio: money(C.envio), envioGratisDesde: money(C.envioGratisDesde), entrega: `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}`, pagos: PAGOS,
+    envio: money(C.envio), envioGratis: `desde ${C.envioGratisPrendas} prendas`, retoPuntos: `${C.reto.puntos} puntos`, retoUsuario: C.reto.usuario, retoHoras: `${C.reto.horas} horas`, entrega: `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}`, pagos: PAGOS,
     // Reglas de entrega del panel (Términos): horas de corte, reparto y días a provincia
     corte: horaTexto(C.reglas.corte), corteLocal: horaTexto(C.reglas.corteLocal), cierre: horaTexto(C.reglas.cierre),
     reparto: franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta), diasProvincia: `${+C.reglas.diasProvincia} ${+C.reglas.diasProvincia === 1 ? "día" : "días"}`,
@@ -825,7 +827,8 @@ const coData = () => {
     distrito: v("coDist"), direccion: v("coAddr"), referencia: v("coRef"),
     dep: v("coDep"), prov: v("coPrv"), distP: v("coDistP"), agencia: v("coAg"), agenciaAlt: v("coAgAlt") };
 };
-const shipCost = ent => (ent !== "domicilio" ? 0 : cartSub() >= C.envioGratisDesde ? 0 : C.envio);
+// Envío a domicilio: gratis llevando C.envioGratisPrendas prendas o más (cuenta cada unidad, sea la prenda que sea)
+const shipCost = ent => (ent !== "domicilio" ? 0 : cartQty() >= C.envioGratisPrendas ? 0 : C.envio);
 /* Puntos MAISON en el carrito (solo con la cuenta abierta; uno por pedido): un cupón que ya canjeó en "Mi cuenta"
    o una recompensa que le alcance, que se canjea al enviar el pedido (el servidor la canjea junto con el pedido).
    Misma regla que el servidor: monto y porcentaje sobre las prendas · envío gratis solo para envío a domicilio cuando se cobra envío. */
@@ -952,6 +955,10 @@ function renderCheckout() {
   $("#coSub").textContent = money(cartSub()) + (cartAsk() ? " + a consultar" : "");
   $("#coShipCost").textContent = { "": "—", recojo: "Sin costo", provincia: C.provinciaCosto }[o.entrega] ?? (env ? money(env) : ef && cup.tipo === "envio" ? "Gratis (cupón)" : "Gratis");
   $("#coTotal").textContent = money(cartSub() - desc + env) + (cartAsk() ? " + a consultar" : "") + (o.entrega === "provincia" ? " + envío" : "");
+  // Con envío cobrado: cuántas prendas faltan para que sea gratis
+  const falta = (+C.envioGratisPrendas || 0) - cartQty();
+  $("#coGratis").hidden = !(o.entrega === "domicilio" && env > 0 && falta > 0);
+  $("#coGratis").innerHTML = `Agrega <b>${falta} ${falta === 1 ? "prenda más" : "prendas más"}</b> y tu envío es gratis`;
 }
 function showCheckout(on) {
   $("#checkout").hidden = !on; $("#cartList").hidden = on; $("#cartFoot").hidden = on || !cart.length;
@@ -1003,6 +1010,14 @@ function renderCart() {
   $("#cartSub").textContent = money(sub) + (cartAsk() ? " + a consultar" : "");
   $("#cartSave").textContent = "−" + money(save);
   $("#cartSaveRow").hidden = !save;
+  // Envío gratis llevando N prendas: cuántas faltan, con su barra (el costo del envío es la 1.ª causa de carritos abandonados).
+  // Solo para envío a domicilio: si eligió provincia antes en este equipo, no se muestra
+  const gratis = $("#cartGratis"), meta = +C.envioGratisPrendas || 0, falta = meta - n;
+  gratis.hidden = !meta || !C.envio || coData().entrega === "provincia";
+  gratis.classList.toggle("ok", falta <= 0);
+  gratis.innerHTML = `<span>${I.truck}${falta > 0 ? `Agrega <b>${falta} ${falta === 1 ? "prenda más" : "prendas más"}</b> y tu envío a domicilio es <b>gratis</b>` : "¡Tu envío a domicilio es <b>gratis</b>!"}</span>`
+    + `<i><em style="width:${Math.min(100, Math.round((n / (meta || 1)) * 100))}%"></em></i>`
+    + `<small>${falta > 0 ? `Con ${n} ${n === 1 ? "prenda" : "prendas"} el envío cuesta ${money(C.envio)}` : `Llevas ${n} prendas`} · ${esc(C.distritos.join(" y "))}</small>`;
   $("#cartWarn").hidden = !outs; $("#cartNext").disabled = !!outs;
   const en = entregaCarrito(), ce = $("#cartEnt");
   ce.hidden = !(en.rap + en.lima);
@@ -2081,7 +2096,7 @@ function initContacto() {
   $$("#contactForm input, #contactForm textarea").forEach(f => f.addEventListener("input", () => f.closest(".field").classList.remove("err")));
 
   const faqs = [
-    ["¿Cuánto cuesta el envío?", `El envío a domicilio cuesta ${money(C.envio)} y es gratis en compras desde ${money(C.envioGratisDesde)}.${C.recojoActivo ? " También puedes recoger tu pedido en tienda sin costo." : ` También enviamos a todo el Perú por ${C.courier}.`}`],
+    ["¿Cuánto cuesta el envío?", `El envío a domicilio cuesta ${money(C.envio)} y es gratis si llevas ${C.envioGratisPrendas} prendas o más.${C.recojoActivo ? " También puedes recoger tu pedido en tienda sin costo." : ` También enviamos a todo el Perú por ${C.courier}.`}`],
     ["¿Cuánto demora mi pedido?", `Repartimos ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}. Lo que tenemos en tienda llega hoy si tu pago se aprueba antes de las ${horaTexto(C.reglas.corteLocal)}, o mañana; lo que es por pedido llega en la fecha que ves al elegir la talla y en tu carrito. Si tu pedido tiene de los dos, te lo entregamos todo junto en la fecha más tardía. A provincia sale por ${C.courier} y llega a tu agencia en la fecha que ves al elegir envío a provincia.`],
     ["¿Qué diferencia hay entre Badass y Martir Atelier?", "Badass es el lado urbano, cómodo y expresivo: Bassic (lo básico, siempre) y Bleesst (el lado más atrevido). Martir Atelier es el lado refinado y estructurado, con la colección Maison × Uomo Cattivo. Una misma persona puede ser ambos: combina prendas de los dos mundos."],
     ["¿Cómo sé cuál es mi talla?", "Cada producto tiene su guía de tallas con medidas en centímetros. Si tienes dudas, escríbenos por WhatsApp con tu altura y peso y te recomendamos la mejor talla."],

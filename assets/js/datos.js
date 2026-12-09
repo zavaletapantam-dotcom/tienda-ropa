@@ -17,7 +17,10 @@ window.CONFIG = {
   domicilioLegal: "Urb. Luis Felipe De Las Casas, Mz. D Lt. 09, Bellamar, Nuevo Chimbote, Santa, Áncash",
   hours: "Atención 24 horas",
   envio: 10,                 // envío a domicilio (S/)
-  envioGratisDesde: 200,     // envío gratis desde este monto
+  envioGratisPrendas: 2,     // envío a domicilio gratis llevando esta cantidad de prendas o más (con menos se cobra «envio»)
+  // Reto MAISON (va al final del mensaje de «Entregado» del panel): el cliente sube una historia con su prenda, nos etiqueta
+  // y etiqueta a 2 amigos → puntos, una vez por pedido. Las reglas también están en Ayuda (#reto).
+  reto: { puntos: 10, usuario: "@maison.pe_dandy", horas: 48 },
   // Entregas (especificación V2.1 del 29/11/2026). Se cuentan desde que se APRUEBA el pago en el panel, con la hora de Perú.
   // Estos son los valores iniciales: se cambian en el panel → Entregas, y lo que se guarde ahí manda. Horas "HH:MM" de 24 horas.
   // Días: 0 = domingo, 1 = lunes … 6 = sábado. Los feriados (con sus excepciones) también se editan en el panel.

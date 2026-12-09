@@ -141,6 +141,8 @@ const MSG = {
   ya_entregado: "Ese pedido ya se entregó.",
   falta_motivo_reprograma: "Escribe el motivo de la reprogramación.",
   sin_reprogramacion: "Ese pedido no tiene una reprogramación por confirmar.",
+  sin_cuenta: "Este pedido no tiene cuenta: súmale los puntos en Clientes cuando la cree.",
+  no_entregado: "El reto se suma cuando el pedido ya está entregado.",
   sin_cambios: "No hay pedidos para reprogramar.",
   bloque_pasado: "Ese bloque ya pasó o no da tiempo de preparación. Elige otro.",
   bloque_invalido: "Ese bloque no está en la jornada de reparto.",
@@ -608,8 +610,11 @@ function entregaPanelHTML(p) {
       ${i > 0 ? `<button class="lnk-btn" type="button" data-accion="atras">Deshacer «${esc(pasoTxt(paso, p.entrega.tipo))}»</button>` : ""}
       ${dom && !hecho ? (p.reserva ? `<button class="btn btn--sm" type="button" data-accion="reprogramar">${I.editar}Reprogramar</button>` : `<button class="btn btn--sm" type="button" data-accion="reserva">${I.mas}Reservar día y bloque</button>`) : ""}
       ${p.reprogramado === "pendiente" ? `<button class="btn btn--sm" type="button" data-accion="aceptado">${I.check}El cliente aceptó</button>` : ""}
-      <a class="btn btn--sm" href="${waEstado(p, paso)}" target="_blank" rel="noopener">${I.wa}Avisar por WhatsApp</a>
+      <a class="btn btn--sm" href="${waEstado(p, paso)}" target="_blank" rel="noopener">${I.wa}${hecho ? "Agradecer y enviar el reto" : "Avisar por WhatsApp"}</a>
+      ${!hecho ? "" : p.reto ? `<span class="chip chip--teal">Reto cumplido · +${p.reto} pts</span>`
+        : `${p.cliente.registrado ? `<button class="btn btn--sm" type="button" data-accion="reto">${I.check}Reto cumplido</button>` : ""}<button class="lnk-btn" type="button" data-accion="retofalta">Reto: falta algo</button>`}
     </div>
+    ${hecho && !p.reto && !p.cliente.registrado ? `<p class="bar__nota">Sin cuenta: si cumple el reto, pídele que cree su cuenta y súmale los puntos en Clientes.</p>` : ""}
     ${eventos ? `<details class="ped__his"><summary>Historial del pedido</summary><ul>${eventos}</ul></details>` : ""}
   </div>`;
 }
@@ -621,25 +626,64 @@ function eventoTxt(e, p) {
   if (e.tipo === "acepta") return "El cliente aceptó la nueva fecha";
   return e.nota || e.tipo;
 }
-/* Mensaje de WhatsApp para el cliente según el paso (o para pedir que acepte una nueva fecha) */
-function waEstado(p, paso, extra = {}) {
-  const cel = waCel(p.cliente.celular), n = (p.cliente.nombre || "").split(" ")[0], hola = `Hola${n ? ` ${n}` : ""} 👋`;
-  const prov = p.entrega.tipo === "provincia", cuando = p.reserva ? ` La entrega está programada para ${reservaTxt(p.reserva).replace(" · hoy coordinado", "")}` : "";
-  const t = {
-    confirmado: `${hola}, tu pedido ${p.codigo} de ${C.store} está confirmado.${cuando}`,
-    abastecimiento: `${hola}, estamos preparando tu pedido ${p.codigo}.${cuando}`,
-    recibido: `${hola}, tu pedido ${p.codigo} ya llegó a nuestro almacén.${cuando}`,
-    preparacion: `${hola}, estamos empacando tu pedido ${p.codigo}.${cuando}`,
-    ruta: prov ? `${hola}, tu pedido ${p.codigo} ya salió por ${C.courier} hacia tu agencia${p.entrega.agencia ? ` (${p.entrega.agencia})` : ""}. Te avisamos cuando llegue.`
-      : `${hola}, tu pedido ${p.codigo} va en camino: llegamos en unos 30 minutos${p.entrega.direccion ? ` a ${p.entrega.direccion}` : ""}.`,
-    entregado: `${hola}, tu pedido ${p.codigo} fue entregado. ¡Gracias por comprar en ${C.store}! 🙌`,
-    reprogramado: `${hola}, ${extra.motivo ? `tuvimos un cambio en tu entrega (${extra.motivo.trim().replace(/\.+$/, "")}). Te proponemos` : "te proponemos"} entregar tu pedido ${p.codigo} ${extra.reserva ? reservaTxt(extra.reserva) : p.reserva ? reservaTxt(p.reserva) : ""} ¿Te parece bien?`,
-  }[paso] || `${hola}, te escribimos por tu pedido ${p.codigo}.`;
-  return `https://wa.me/${cel || ""}?text=${encodeURIComponent(t.replace(/ +\./g, ".").replace(/\.\./g, "."))}`;
+/* Mensajes de WhatsApp para el cliente según el paso (plantillas del dueño, dic. 2026): título en negrita, código y fecha de entrega.
+   El de «Entregado» cierra con el Reto MAISON (historia + etiqueta + 2 amigos → puntos) para que más gente conozca la marca.
+   Pocos emojis, y solo de los básicos (los más nuevos a veces llegan como «�»). */
+const RETO = C.reto || { puntos: 10, usuario: "@maison.pe_dandy", horas: 48 };
+const LINEA_WA = "━━━━━━━━━━━━━━";
+// Primer nombre con mayúscula inicial («juan pérez» → «Juan»)
+const nombreCli = p => { const n = (p.cliente.nombre || "").trim().split(/\s+/)[0] || ""; return n ? n.charAt(0).toLocaleUpperCase("es-PE") + n.slice(1).toLocaleLowerCase("es-PE") : ""; };
+// Cuándo llega, en texto: el día y bloque reservados o, si no hay reserva, la fecha estimada (las mismas reglas que ve el cliente)
+function cuandoMsg(p) {
+  if (p.reserva) return reservaTxt(p.reserva).replace(" · hoy coordinado", "").replace(/^el /, "");
+  const f = typeof window.fechaEntrega === "function" && p.procesado ? window.fechaEntrega(p.procesado, p.origen_stock === "almacen" ? "almacen" : "proveedor", p.entrega.tipo || "domicilio", p.reglas_entrega || null) : null;
+  return !f ? "" : f.limite ? `a más tardar el ${fDiaLargo(f.dia)}` : `${fDiaLargo(f.dia)}${f.franja ? `, ${f.franja}` : ""}`;
 }
-/* Después de guardar un cambio: ventana con el mensaje listo para avisar al cliente */
+const linkCuenta = p => (p.cliente.registrado ? `${location.origin}/cuenta.html` : "");
+const waUrl = (p, txt) => `https://wa.me/${waCel(p.cliente.celular) || ""}?text=${encodeURIComponent(txt.replace(/ +\./g, ".").replace(/\.\./g, "."))}`;
+/* El reto, al final del mensaje de «Entregado» */
+const retoMsg = p => [LINEA_WA, `*RETO ${C.store}: +${RETO.puntos} puntos*`, LINEA_WA,
+  "1. Sube una historia en cualquier red social (Instagram, TikTok, Facebook, WhatsApp…) mostrando tu prenda.",
+  `2. Etiquétanos: ${RETO.usuario}`,
+  "3. Etiqueta a 2 amigos que comprarían la misma prenda.",
+  "4. Respóndenos aquí con una captura de tu historia.",
+  "",
+  `Cuando la revisemos, te sumamos +${RETO.puntos} Puntos ${C.store}${p.cliente.registrado ? "." : `. Para recibirlos, crea tu cuenta gratis con tu Google en ${location.origin}/cuenta.html`}`,
+  `Tienes ${RETO.horas} horas desde la entrega.`].join("\n");
+function waEstado(p, paso, extra = {}) {
+  const n = nombreCli(p), quien = n || "Hola", prov = p.entrega.tipo === "provincia", cuando = cuandoMsg(p), link = linkCuenta(p);
+  const entrega = cuando ? `*${prov ? `Llega a tu agencia ${C.courier}` : "Entrega"}:* ${cuando}` : "";
+  const sigue = link ? `Míralo paso a paso en tu cuenta: ${link}` : "";
+  const nueva = extra.reserva || p.reserva;
+  const t = {
+    confirmado: ["*¡Tu pedido está confirmado!* ✅", `Hola${n ? ` ${n}` : ""}, gracias por elegir ${C.store}. Tu pago llegó bien y ya empezamos a trabajar en tu pedido.`,
+      `*Pedido:* ${p.codigo}${entrega ? `\n${entrega}` : ""}`, `Te avisaremos en cada paso.${sigue ? ` ${sigue}` : ""}`],
+    abastecimiento: ["*Estamos reuniendo tu pedido*", `${quien}, tu pedido ${p.codigo} ya está en manos de nuestro equipo en el almacén de ${C.store} en Lima.`,
+      cuando ? `Todo va según lo previsto para tu entrega: ${cuando}.` : "Todo va según lo previsto.", sigue],
+    recibido: ["*¡Tu pedido ya está en Nuevo Chimbote!*", `${quien}, tu pedido ${p.codigo} llegó a nuestro almacén. Lo revisamos y seguimos con el empaque.`, entrega, sigue],
+    preparacion: ["*Empacando tu pedido*", `${quien}, estamos dejando tu pedido ${p.codigo} listo y bien presentado. Muy pronto sale ${prov ? `hacia tu agencia ${C.courier}` : "hacia tu dirección"}.`, sigue],
+    ruta: prov
+      ? ["*¡Tu pedido ya viaja!*", `${quien}, tu pedido ${p.codigo} salió por ${C.courier} hacia tu agencia${p.entrega.agencia ? ` (${p.entrega.agencia})` : ""}. Te avisamos cuando llegue.`, sigue]
+      : ["*¡Tu pedido va en camino!*", `${quien}, tu pedido ${p.codigo} llega en unos 30 minutos${p.entrega.direccion ? ` a:\n${p.entrega.direccion}${p.entrega.distrito ? `, ${p.entrega.distrito}` : ""}` : "."}`,
+        "Por favor, ten a alguien listo para recibirlo."],
+    entregado: ["*¡Tu pedido ya está contigo!* ✨", `${quien}, gracias por confiar en ${C.store}. Pedido ${p.codigo} entregado.`, retoMsg(p),
+      "¿Algo no salió como esperabas? Escríbenos y lo resolvemos."],
+    reprogramado: ["*Cambio en tu entrega*", `${quien}, tuvimos que reprogramar la entrega de tu pedido ${p.codigo}${extra.motivo ? ` (${extra.motivo.trim().replace(/\.+$/, "")})` : ""}.`,
+      nueva ? `*Nueva fecha:* ${reservaTxt(nueva).replace(" · hoy coordinado", "").replace(/^el /, "")}` : "", "¿Te parece bien? Gracias por tu paciencia."],
+  }[paso];
+  return waUrl(p, t ? t.filter(Boolean).join("\n\n") : `Hola${n ? ` ${n}` : ""}, te escribimos por tu pedido ${p.codigo}.`);
+}
+/* Mensajes de apoyo del reto: puntos sumados o qué le falta */
+function waReto(p, tipo, x = {}) {
+  const n = nombreCli(p);
+  return waUrl(p, (tipo === "cumplido"
+    ? ["*¡Reto cumplido!* ✨", `Gracias${n ? `, ${n}` : ""}. Revisamos tu historia y te sumamos +${x.puntos} Puntos ${C.store}.`,
+      `*Total ahora:* ${Number(x.saldo || 0).toLocaleString("es-PE")} puntos. Úsalos en tu próxima compra desde el carrito.`]
+    : [`Hola${n ? ` ${n}` : ""}, para sumarte los puntos del Reto ${C.store} nos falta: ${x.falta}.`, `(Recuerda: etiquetarnos ${RETO.usuario} y mencionar a 2 amigos.)`, "¡Envíanos la captura y listo!"]).join("\n\n"));
+}
+/* Después de guardar un cambio: ventana con el mensaje listo para avisar al cliente (extra.url: otro mensaje ya armado) */
 async function avisarCliente(p, paso, extra = {}) {
-  const url = waEstado(p, paso, extra), texto = decodeURIComponent(url.split("text=")[1] || "");
+  const url = extra.url || waEstado(p, paso, extra), texto = decodeURIComponent(url.split("text=")[1] || "");
   await ventana({
     titulo: extra.titulo || `Guardado: ${pasoTxt(paso, p.entrega.tipo)}`, html: `<div class="frm">
       <p class="frm__lead">${extra.lead || `¿Le avisas a ${esc(p.cliente.nombre || "tu cliente")}? Este mensaje ya está escrito:`}</p>
@@ -648,6 +692,37 @@ async function avisarCliente(p, paso, extra = {}) {
     acciones: [{ t: "Ahora no", v: false }],
     alAbrir: d => $("[data-x-cerrar]", d).addEventListener("click", () => setTimeout(() => $(".dlg__x", d).click(), 300)),
   });
+}
+/* Reto MAISON: revisar la captura y sumar los puntos (una vez por pedido) · o preparar el mensaje de «te falta…» */
+async function retoCumplido(p) {
+  const ok = await ventana({
+    titulo: `Reto ${C.store} · pedido ${p.codigo}`, html: `<div class="frm">
+      <p class="frm__lead">Antes de sumar, revisa la captura que te mandó:</p>
+      <ul class="lista-dem"><li>Nos etiquetó (${esc(RETO.usuario)})</li><li>Etiquetó a 2 amigos (cuentas reales y distintas)</li><li>Se ve la prenda en la historia</li><li>Te escribió dentro de las ${RETO.horas} horas desde la entrega</li></ul>
+      <p class="frm__lead">Se suman <b>+${RETO.puntos} puntos</b> a la cuenta de ${esc(p.cliente.nombre || "tu cliente")}. Solo se puede una vez por pedido.</p></div>`,
+    acciones: [{ t: "Volver", v: false }, { t: `${I.check}Cumplió: sumar +${RETO.puntos}`, clase: "btn--pri", v: true }],
+  });
+  if (!ok) return false;
+  const x = await api(`pedidos/${p.codigo}/reto`, { method: "POST" });
+  await avisarCliente(p, "entregado", { url: waReto(p, "cumplido", x), titulo: x.ya ? "Este pedido ya tenía sus puntos del reto" : `+${x.puntos} puntos sumados`,
+    lead: `Ahora tiene <b>${Number(x.saldo).toLocaleString("es-PE")} puntos</b>. ¿Le avisas? Este mensaje ya está escrito:` });
+  return true;
+}
+async function retoFalta(p) {
+  let falta = "";
+  await ventana({
+    titulo: "Reto: ¿qué le falta?", html: `<div class="frm">
+      <p class="frm__lead">Marca lo que falta y se arma el mensaje:</p>
+      ${["etiquetarnos", "etiquetar a 2 amigos", "que se vea la prenda", "la captura de la historia"].map(x => `<label class="chk chk--txt"><input type="checkbox" value="${x}"><span>${x.charAt(0).toUpperCase() + x.slice(1)}</span></label>`).join("")}
+      <div class="alert alert--bad" id="rfErr" hidden></div></div>`,
+    acciones: [{ t: "Volver", v: false }, { t: `${I.wa}Preparar mensaje`, clase: "btn--pri", antes: async d => {
+      const v = $$("input:checked", d).map(i => i.value);
+      if (!v.length) { $("#rfErr", d).textContent = "Marca al menos una."; $("#rfErr", d).hidden = false; return false; }
+      falta = v.length > 1 ? `${v.slice(0, -1).join(", ")} y ${v[v.length - 1]}` : v[0]; return true;
+    } }],
+  });
+  if (falta) await avisarCliente(p, "entregado", { url: waReto(p, "falta", { falta }), titulo: "Reto incompleto", lead: "Este mensaje ya está escrito:" });
+  return false;
 }
 /* «Entregado»: quién recibió (el titular u otra persona, con parentesco) */
 async function quienRecibio(p) {
@@ -690,6 +765,8 @@ async function accionSeguimiento(p, accion) {
       await avisarCliente(x.pedido, "reprogramado", { motivo: r.motivo, titulo: "Entrega reprogramada · por confirmar", lead: "Pídele al cliente que acepte la nueva fecha. Cuando responda que sí, pulsa «El cliente aceptó» en el pedido." });
       return true;
     }
+    if (accion === "reto") return await retoCumplido(p);
+    if (accion === "retofalta") return await retoFalta(p);
     if (accion === "aceptado") {
       await api(`pedidos/${p.codigo}/aceptado`, { method: "POST" });
       toast(`Pedido ${p.codigo}: el cliente aceptó la nueva fecha.`); return true;
@@ -1140,7 +1217,7 @@ async function vPedidos(m) {
     const b = e.target.closest("[data-accion]"); if (!b) return;
     const p = lista.find(x => x.codigo === b.closest(".ped").dataset.cod); if (!p) return;
     if (b.dataset.accion === "editar") { if (await editarPedido(p)) { await cargar().catch(() => {}); badges(); } return; }
-    if (["siguiente", "atras", "reprogramar", "aceptado"].includes(b.dataset.accion)) {
+    if (["siguiente", "atras", "reprogramar", "aceptado", "reto", "retofalta"].includes(b.dataset.accion)) {
       if (await accionSeguimiento(p, b.dataset.accion)) { await cargar().catch(() => {}); badges(); }
       return;
     }
@@ -1202,13 +1279,14 @@ async function editarPedido(p) {
   try { await cargarInv(); } catch (x) { toast(msg(x)); return false; }
   const lineas = p.items.map(i => ({ slug: i.slug, nombre: i.nombre, color: i.color, talla: i.talla, cantidad: i.cantidad, precio: i.precio }));
   const tipo = p.entrega.tipo, num = v => (v === "" || v == null ? null : +v);
-  // Mismas reglas que el carrito: domicilio S/10 (gratis desde S/200), recojo gratis, provincia o sin datos: a coordinar
+  // Mismas reglas que el carrito: domicilio S/10 (gratis llevando 2 prendas o más), recojo gratis, provincia o sin datos: a coordinar
   const cup = p.cupon && p.cupon.aplicado ? p.cupon : null;
-  const envioAuto = sub => (tipo === "domicilio" ? (sub >= C.envioGratisDesde || (cup && cup.tipo === "envio") ? 0 : C.envio) : tipo === "recojo" ? 0 : null);
+  const unidades = () => lineas.reduce((s, l) => s + (+l.cantidad || 0), 0);
+  const envioAuto = () => (tipo === "domicilio" ? (unidades() >= C.envioGratisPrendas || (cup && cup.tipo === "envio") ? 0 : C.envio) : tipo === "recojo" ? 0 : null);
   // Mismo cálculo que el servidor: el cupón se vuelve a calcular con las prendas nuevas (monto o % sobre prendas menos el descuento aparte)
   const cuponDesc = (sub, desc) => { if (!cup || cup.tipo === "envio") return 0; const base = Math.max(0, r2(sub - desc)); return cup.tipo === "monto" ? Math.min(cup.valor, base) : r2((base * cup.valor) / 100); };
   const sinEnvio = tipo === "provincia" ? `Tarifa ${C.courier}` : "A coordinar";
-  let manual = (p.envio ?? null) !== envioAuto(p.subtotal); // si alguien ya lo escribió a mano, se respeta
+  let manual = (p.envio ?? null) !== envioAuto(); // si alguien ya lo escribió a mano, se respeta
   const subtotal = () => r2(lineas.reduce((s, l) => s + (l.precio || 0) * l.cantidad, 0));
   const nombreDe = l => (PROD[l.slug] ? PROD[l.slug].name : l.nombre);
   const coloresDe = slug => (PROD[slug] ? PROD[slug].colors.map(c => c[0]).filter(c => PROD[slug].sizes.some(t => varDe(slug, c, t))) : []);
@@ -1247,12 +1325,12 @@ async function editarPedido(p) {
   const decimal = inp => { const s = inp.value.replace(",", ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"); if (s !== inp.value) inp.value = s; return s; };
   const totales = d => {
     const sub = subtotal();
-    if (!manual) { const e = envioAuto(sub); $("#edEnv", d).value = e == null ? "" : e; }
+    if (!manual) { const e = envioAuto(); $("#edEnv", d).value = e == null ? "" : e; }
     const env = num($("#edEnv", d).value) || 0;
     $("#edSub", d).textContent = money(sub);
     $("#edEnvNota", d).innerHTML = manual
       ? `Envío escrito a mano. <button type="button" class="lnk-btn" id="edEnvAuto">Calcularlo solo</button>`
-      : tipo === "domicilio" ? `Se calcula solo: S/${C.envio}, gratis desde S/${C.envioGratisDesde}. Puedes escribir otro monto.`
+      : tipo === "domicilio" ? `Se calcula solo: S/${C.envio}, gratis llevando ${C.envioGratisPrendas} prendas o más. Puedes escribir otro monto.`
       : tipo === "recojo" ? "Recojo en tienda: sin costo de envío." : `${esc(sinEnvio)}: escríbelo aquí si ya lo sabes.`;
     const desc = num($("#edDesc", d).value) || 0, cd = cuponDesc(sub, desc);
     if (cup) $("#edCup", d).textContent = cup.tipo === "envio" ? (tipo === "domicilio" && !manual ? "Envío gratis" : "Envío gratis (no aplica con envío a mano)") : "−" + money(cd);

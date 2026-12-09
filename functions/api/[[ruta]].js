@@ -37,6 +37,7 @@ const RUTAS = [
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/estado$/, admin.cambiarEstado],
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/reprogramar$/, admin.reprogramar],
   ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/aceptado$/, admin.reprogramacionAceptada],
+  ["POST", /^\/api\/admin\/pedidos\/(MS[A-Z0-9]{6})\/reto$/, admin.retoCumplido],
   ["POST", "/api/admin/demora", admin.demora],
   ["GET", "/api/admin/reparto", admin.reparto],
   ["POST", "/api/admin/ruta", admin.ordenRuta],

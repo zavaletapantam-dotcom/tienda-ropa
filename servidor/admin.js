@@ -4,7 +4,7 @@
 import {
   ErrorHttp, json, leerJson, texto, cifrarClave, verificarClave, sha256, crearSesion, leerSesion, cerrarSesion,
   limitar, ipDe, ctxStock, ctxFin, iso, cookie, borrarCookie, COOKIE, config, cumpleValido, efectoCupon, topePuntos,
-  reglasEntrega, validarReglas, ocupacion, revisarReserva, bloquesDe, fechaReal, ahoraPeru, flujoDe,
+  reglasEntrega, validarReglas, ocupacion, revisarReserva, bloquesDe, fechaReal, ahoraPeru, flujoDe, envioGratis,
 } from "./util.js";
 
 const HORAS_SESION = 12;
@@ -180,7 +180,8 @@ const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.proce
     p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega, p.eta_vista, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, rv.excepcion AS reserva_excepcion,
     p.seguimiento, p.reprogramado, p.recibio, p.orden_ruta,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
-    (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados
+    (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados,
+    (SELECT SUM(cantidad) FROM puntos WHERE pedido_id = p.id AND motivo = 'ajuste' AND nota LIKE 'Reto MAISON%') AS reto_puntos
   FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN admins a ON a.id = p.procesado_por LEFT JOIN admins e ON e.id = p.editado_por
     LEFT JOIN admins d ON d.id = p.entregado_por LEFT JOIN reservas rv ON rv.pedido_id = p.id`;
 const leerReglas = t => { try { return t ? JSON.parse(t) : null; } catch (_) { return null; } };
@@ -217,6 +218,7 @@ async function conItems(env, pedidos) {
       : p.cupon_nombre ? { nombre: p.cupon_nombre, aplicado: false, canje: true } : null,
     // Puntos MAISON: los que dio al confirmarse, o los que dará si se confirma (solo clientes con cuenta)
     puntos: p.puntos_dados || 0,
+    reto: p.reto_puntos || 0, // puntos del Reto MAISON ya sumados por este pedido (0: aún no)
     puntos_al_confirmar: p.cliente_id != null && p.estado === "pendiente" ? Math.max(0, Math.trunc(redondear(p.total - (p.envio || 0)))) : 0,
     items: items.filter(i => i.pedido_id === p.id).map(({ pedido_id, ...i }) => i),
   }));
@@ -356,8 +358,9 @@ export async function editarPedido({ env, request, params }) {
     envio = vacio(b.envio) ? null : redondear(+b.envio);
     if (envio !== null && !(envio >= 0 && envio < 10000)) throw new ErrorHttp(400, "envio_invalido");
   } else {
-    const cfg = await config(env); // mismas reglas que el carrito: domicilio S/10 (gratis desde S/200), recojo gratis, provincia y sin datos: a coordinar
-    envio = p.entrega === "domicilio" ? (subtotal >= cfg.gratisDesde || p.cupon_tipo === "envio" ? 0 : cfg.envio) : p.entrega === "recojo" ? 0 : null;
+    const cfg = await config(env); // mismas reglas que el carrito: domicilio S/10 (gratis llevando 2 prendas o más), recojo gratis, provincia y sin datos: a coordinar
+    const prendas = items.reduce((s, i) => s + i.cantidad, 0);
+    envio = p.entrega === "domicilio" ? (envioGratis(cfg, prendas) || p.cupon_tipo === "envio" ? 0 : cfg.envio) : p.entrega === "recojo" ? 0 : null;
   }
   const ef = p.cupon_tipo === "monto" || p.cupon_tipo === "porcentaje" ? efectoCupon({ tipo: p.cupon_tipo, valor: p.cupon_valor }, { subtotal, descuento }) : null;
   const cuponDesc = ef ? ef.desc : 0, descTotal = redondear(descuento + cuponDesc);
@@ -725,6 +728,25 @@ export async function reprogramar({ env, request, params }) {
   const b = await leerJson(request);
   const id = await reprogramarUno(env, a.id, params[0], b, await reglasEntrega(env));
   return json({ ok: true, pedido: await pedidoJson(env, id) });
+}
+
+/* POST /api/admin/pedidos/:codigo/reto → Reto MAISON cumplido: suma los puntos del reto al cliente del pedido, UNA vez por pedido
+   (el INSERT … WHERE NOT EXISTS lo asegura aunque se pulse dos veces). Solo pedidos entregados y con cuenta.
+   Queda en su historial como ajuste con la nota «Reto MAISON · pedido MS…». */
+export async function retoCumplido({ env, request, params }) {
+  const a = await adminDe(env, request);
+  const p = await env.DB.prepare("SELECT id, codigo, cliente_id, estado, seguimiento, entregado FROM pedidos WHERE codigo = ?").bind(params[0]).first();
+  if (!p) throw new ErrorHttp(404, "no_existe");
+  if (p.cliente_id == null) throw new ErrorHttp(409, "sin_cuenta");
+  if (p.estado !== "procede" || !(p.seguimiento === "entregado" || p.entregado)) throw new ErrorHttp(409, "no_entregado");
+  const cfg = await config(env), puntos = Math.trunc(+cfg.retoPuntos) || 10, nota = `Reto MAISON · pedido ${p.codigo}`;
+  const r = await env.DB.prepare(`INSERT INTO puntos (cliente_id, cantidad, motivo, pedido_id, nota, admin_id)
+      SELECT ?, ?, 'ajuste', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM puntos WHERE pedido_id = ? AND motivo = 'ajuste' AND nota LIKE 'Reto MAISON%')`)
+    .bind(p.cliente_id, puntos, p.id, nota, a.id, p.id).run();
+  const ya = !r.meta.changes;
+  const s = await env.DB.prepare("SELECT COALESCE(SUM(cantidad), 0) AS saldo FROM puntos WHERE cliente_id = ?").bind(p.cliente_id).first();
+  const dados = ya ? (await env.DB.prepare("SELECT SUM(cantidad) AS n FROM puntos WHERE pedido_id = ? AND motivo = 'ajuste' AND nota LIKE 'Reto MAISON%'").bind(p.id).first()).n : puntos;
+  return json({ ok: true, ya, puntos: dados, saldo: s.saldo });
 }
 
 /* POST /api/admin/pedidos/:codigo/aceptado → el cliente aceptó la nueva fecha */
