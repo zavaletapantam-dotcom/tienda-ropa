@@ -44,8 +44,10 @@ window.CONFIG = {
     cuposDia: 10,                // entregas por día (un día puede tener otro cupo o bloques cerrados: panel → Entregas › Ocupación)
     cuposBloque: 3,              // entregas por bloque
     bloqueMin: 60,               // duración de cada bloque (de 4 a 8 p. m. → 4–5, 5–6, 6–7 y 7–8 p. m.)
+    franjaMin: 240,              // horarios que elige el cliente al pedir: la jornada en tramos de estos minutos
+                                 // (de 8 a. m. a 8 p. m. en 240 → de 8 a 12, de 12 a 4 y de 4 a 8; de 4 a 8 p. m. → un solo horario)
     prepMin: 60,                 // preparación mínima antes del bloque (aprobado a las 3:59 p. m. → bloque de 5 a 6 p. m.)
-    hoyCoordinado: true,         // «¿Lo necesitas hoy?»: entre la hora de compra local y el cierre se puede pedir entrega hoy por WhatsApp
+    hoyCoordinado: true,         // «Lo quiero ya» / «¿Lo quieres hoy?» (stock en tienda): hasta el cierre, si hoy queda cupo, se pide la entrega hoy por WhatsApp
     feriados: [],                // [{ f: "2026-12-08", ezzeta: 0, shalom: 0, reparto: 1 }] → los envía la base
   },
   recojoActivo: false,       // recojo en tienda: false = por ahora no se ofrece (para volver a ofrecerlo, cambiar a true)
@@ -496,7 +498,7 @@ window.SIZE_GUIDE = {
     return (+p[0] || 0) * 60 + (+p[1] || 0);
   }
   function corto(h) { var m = minutos(h), hh = Math.floor(m / 60), mm = m % 60; return (hh % 12 || 12) + (mm ? ":" + (mm < 10 ? "0" : "") + mm : ""); }
-  function per(h) { return minutos(h) < 720 ? "a. m." : "p. m."; }
+  function per(h) { var m = minutos(h); return m < 720 ? "a. m." : m === 720 ? "m." : "p. m."; } // 12:00 → «12 m.»
   window.minutosHora = minutos;
   window.horaTexto = function (h) { // "15:00" → "3:00 p. m." · "09:30" → "9:30 a. m."
     var m = minutos(h), hh = Math.floor(m / 60), mm = m % 60;
@@ -547,12 +549,37 @@ window.SIZE_GUIDE = {
     return out;
   }
   window.bloquesEntrega = function (R) { return bloques(completar(R || window.CONFIG.reglas)); };
+  // Horarios (franjas) que elige el cliente: la jornada de reparto en tramos de franjaMin minutos
+  function franjas(R) {
+    var l = [], a = minutos(R.repartoDesde), b = minutos(R.repartoHasta), f = +R.franjaMin || 0;
+    if (!(f > 0) || (b - a) % f) f = b - a; // sin un tramo que quepa justo: un solo horario, toda la jornada
+    for (var m = a; m < b; m += f) l.push({ desde: hhmm(m), hasta: hhmm(m + f) });
+    return l;
+  }
+  window.franjasEntrega = function (R) { return franjas(completar(R || window.CONFIG.reglas)); };
+  // ¿Ese día se puede elegir esa franja? Algún bloque dentro de ella con cupo y, el primer día posible, con tiempo (ini.desde)
+  function franjaLibre(R, O, d, fr, ini) {
+    if (d < ini.n || !puede(R, d, R.repartoDias, "reparto")) return false;
+    var bl = bloques(R), a = minutos(fr.desde), b = minutos(fr.hasta);
+    for (var j = 0; j < bl.length; j++) {
+      var mb = minutos(bl[j]);
+      if (mb < a || mb >= b || (d === ini.n && mb < ini.desde)) continue;
+      if (libres(R, O, clave(d), bl[j]) > 0) return true;
+    }
+    return false;
+  }
+  // «Lo quiero ya» / «¿Lo quieres hoy?»: stock en tienda, hasta el cierre, si hoy queda un bloque con cupo (también el que está en curso)
+  function hoyPosible(R, O, hoy, m) {
+    if (R.hoyCoordinado === false || m >= minutos(R.cierre) || !puede(R, hoy, R.repartoDias, "reparto")) return false;
+    return opciones(R, O, hoy, m - (+R.bloqueMin || 60) + 1, 1).some(function (x) { return x.n === hoy; });
+  }
   // Desde cuándo y desde qué hora se puede entregar un pedido a domicilio (antes de mirar los cupos)
   function inicio(t, tipo, R, hoyPedido) {
     var hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN), prep = +R.prepMin || 0;
     if (tipo === "almacen") { // stock en tienda: hoy si se aprueba antes de la hora de compra local (o si se coordina hoy)
       var hoyVale = hoyPedido ? m < minutos(R.cierre) : m < minutos(R.corteLocal);
-      return hoyVale ? { n: hoy, desde: m + prep } : { n: hoy + 1, desde: 0 };
+      // Entrega hoy coordinada («Lo quiero ya»): vale desde el bloque que está en curso; si no, con la preparación mínima
+      return hoyVale ? { n: hoy, desde: hoyPedido ? m - (+R.bloqueMin || 60) + 1 : m + prep } : { n: hoy + 1, desde: 0 };
     }
     var disp = siguiente(R, hoy + (m >= minutos(R.corte) ? 1 : 0), R.ezzetaDias, "ezzeta");
     var recojo = siguiente(R, disp + +R.diasTransito, R.shalomDias, "shalom"); // domingo o feriado: Shalom cierra a mediodía
@@ -574,11 +601,17 @@ window.SIZE_GUIDE = {
     }
     var ini = inicio(t, tipo, R, false), op = opciones(R, O, ini.n, ini.desde, 1)[0];
     var n = op ? op.n : siguiente(R, ini.n, R.repartoDias, "reparto");
+    // Con varios horarios: si ese día se pueden elegir dos o más, la frase no dice hora («Recíbelo hoy»: el horario lo elige el
+    // cliente al pedir); si solo queda uno, ese («Recíbelo hoy, de 4 a 8 p. m.»). Con un solo horario, como antes.
+    var fr = franjas(R);
+    if (fr.length > 1) {
+      var ab = fr.filter(function (f) { return franjaLibre(R, O, n, f, ini); });
+      franja = ab.length === 1 ? window.franjaTexto(ab[0].desde, ab[0].hasta) : "";
+    }
     var r = { v: 2, dia: new Date(diaIni(n) + 12 * H), franja: franja, limite: false, coordinar: false, bloque: op ? op.bloque : null,
       sale: tipo === "almacen" ? null : new Date(diaIni(ini.disp) + minutos(R.shalomSale) * MIN) };
-    // «¿Lo necesitas hoy?»: stock en tienda, entre la hora de compra local y el cierre, si hoy queda un bloque con cupo y tiempo
-    if (tipo === "almacen" && R.hoyCoordinado !== false && m >= minutos(R.corteLocal) && m < minutos(R.cierre) && puede(R, hoy, R.repartoDias, "reparto"))
-      r.coordinar = opciones(R, O, hoy, m + (+R.prepMin || 0), 1).some(function (x) { return x.n === hoy; });
+    // «¿Lo quieres hoy?»: stock en tienda que ya no llega hoy por las reglas, hasta el cierre, si hoy queda cupo
+    if (tipo === "almacen" && n !== hoy) r.coordinar = hoyPosible(R, O, hoy, m);
     return r;
   }
   function v1(t, tipo, envio, R) { // fórmula anterior: 24 horas desde el almacén; Shalom con corte y diasShalom
@@ -598,6 +631,26 @@ window.SIZE_GUIDE = {
     if (reglas === undefined) reglas = window.CONFIG.reglas;
     if (reglas && +reglas.v >= 2) return v2(t, tipo, envio, completar(reglas), O);
     return v1(t, tipo, envio, reglas);
+  };
+  /* Horarios que elige el cliente al pedir un envío a domicilio:
+       ya = «Lo quiero ya» (stock en tienda: hoy, coordinado por WhatsApp, hasta el cierre y si queda cupo)
+       dias = [{ clave, dia, hoy, franjas: [{ desde, hasta, texto, libre, valor: "2026-12-12 08:00" }] }]
+     El primer día es hoy mientras dure la jornada (las franjas que ya no se pueden salen apagadas); si no, el primer día en
+     que se puede entregar. Siempre al menos dos días y, entre todos, tantas franjas libres como horarios tiene un día. */
+  window.horariosEntrega = function (desde, tipo, R, O) {
+    R = completar(R || window.CONFIG.reglas); if (O === undefined) O = window.CONFIG.ocupacion;
+    var t = new Date(desde).getTime(), hoy = diaNum(t), m = Math.floor((t - PE - hoy * DIA) / MIN);
+    var ini = inicio(t, tipo, R, false), fr = franjas(R), dias = [], nLibres = 0;
+    var d = tipo === "almacen" && puede(R, hoy, R.repartoDias, "reparto") && m < minutos(R.repartoHasta) ? hoy : siguiente(R, ini.n, R.repartoDias, "reparto");
+    for (var i = 0; i < 40 && dias.length < 4 && (dias.length < 2 || nLibres < fr.length); i++, d++) {
+      if (!puede(R, d, R.repartoDias, "reparto")) continue;
+      var fs = fr.map(function (f) {
+        var lib = franjaLibre(R, O, d, f, ini); if (lib) nLibres++;
+        return { desde: f.desde, hasta: f.hasta, texto: window.franjaTexto(f.desde, f.hasta), libre: lib, valor: clave(d) + " " + f.desde };
+      });
+      dias.push({ clave: clave(d), dia: new Date(diaIni(d) + 12 * H), hoy: d === hoy, franjas: fs });
+    }
+    return { ya: tipo === "almacen" && hoyPosible(R, O, hoy, m), dias: dias };
   };
   // Entrega conjunta (pedidos mixtos): la fecha más tardía
   window.fechaConjunta = function (lista) {

@@ -1276,6 +1276,35 @@ img.fade.ok{opacity:1}
 .co__f.err input,.co__f.err select{border-color:#c0392b}
 .co__eta{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--teal);font-weight:500}
 .co__eta svg{width:18px;height:18px;flex:none}
+/* Horario de entrega a domicilio: «Lo quiero ya» y las franjas de cada día (las que ya no se pueden, apagadas) */
+.co__hor{display:grid;gap:10px;padding-top:4px}
+.co__hor[hidden]{display:none}
+.co__hort{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;font-weight:600;color:var(--ink)}
+.co__hor.err .co__hort{color:#c0392b}
+.co__hor.err .hor{animation:shake .35s}
+.co__hornota{font-size:12px;color:var(--muted)}
+.hor{display:grid;gap:12px}
+.hor input{position:absolute;opacity:0;pointer-events:none}
+.hor__ya{position:relative;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;border:1px solid var(--teal);padding:12px 14px;cursor:pointer;transition:background .2s}
+.hor__ya:hover{background:var(--mist-2)}
+.hor__ic{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--mist-2);color:var(--teal)}
+.hor__ic svg{width:18px;height:18px}
+.hor__t{display:grid;gap:2px}
+.hor__t b{font-size:14px;font-weight:600;color:var(--ink)}
+.hor__t small{font-size:12px;line-height:1.4;color:var(--muted)}
+.hor__ya:has(input:checked){background:var(--teal)}
+.hor__ya:has(input:checked) .hor__t b,.hor__ya:has(input:checked) .hor__t small{color:#fff}
+.hor__ya:has(input:checked) .hor__ic{background:#fff}
+.hor__ya:has(input:focus-visible),.hor__f:has(input:focus-visible){outline:2px solid var(--teal);outline-offset:2px}
+.hor__dia{display:grid;gap:6px}
+.hor__d{font-size:13px;font-weight:600;color:var(--ink)}
+.hor__d small{font-size:12px;font-weight:400;color:var(--muted);margin-left:4px}
+.hor__fs{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px}
+.hor__f{position:relative;display:grid;place-items:center;text-align:center;min-height:44px;border:1px solid var(--line);padding:8px 6px;font-size:12.5px;line-height:1.25;color:var(--ink);cursor:pointer;transition:border-color .2s,background .2s,color .2s}
+.hor__f:hover{border-color:var(--sage)}
+.hor__f:has(input:checked){border-color:var(--teal);background:var(--teal);color:#fff;font-weight:600}
+.hor__f--off,.hor__f--off:hover{background:#F3F4F4;border-color:#ECEEEE;color:#ADB3B2;cursor:not-allowed}
+.ent-ya{color:var(--teal);font-weight:500}
 /* Fecha estimada bajo el aviso de entrega (carrito y paso de entrega) */
 .ent-fecha{display:block;margin-top:4px;font-size:12px;font-weight:400;line-height:1.45}
 .co__sum{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:4px}

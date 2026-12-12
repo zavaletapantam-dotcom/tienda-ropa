@@ -177,7 +177,7 @@ const purgarCancelados = env => env.DB.prepare(`DELETE FROM pedidos WHERE estado
 const PEDIDO_SQL = `SELECT p.id, p.codigo, p.creado, p.origen, p.estado, p.procesado, a.nombre AS procesado_por, p.cliente_id,
     COALESCE(p.nombre, c.nombre) AS nombre, c.email, p.celular, p.entrega, p.distrito, p.direccion, p.referencia, p.destino, p.agencia,
     p.subtotal, p.descuento, p.envio, p.total, p.precio_pendiente, p.origen_stock, p.editado, e.nombre AS editado_por,
-    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega, p.eta_vista, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, rv.excepcion AS reserva_excepcion,
+    p.cupon_codigo, p.cupon_nombre, p.cupon_tipo, p.cupon_valor, p.cupon_desc, p.entregado, d.nombre AS entregado_por, p.reglas_entrega, p.eta_vista, p.horario, rv.fecha AS reserva_fecha, rv.bloque AS reserva_bloque, rv.excepcion AS reserva_excepcion,
     p.seguimiento, p.reprogramado, p.recibio, p.orden_ruta,
     CASE WHEN p.estado = 'cancelado' THEN MAX(0, CAST(${SEG_BORRAR_CANCELADO} - (julianday('now') - julianday(COALESCE(p.procesado, p.creado))) * 86400 AS INTEGER)) END AS elimina_en,
     (SELECT cantidad FROM puntos WHERE pedido_id = p.id AND motivo = 'pedido') AS puntos_dados,
@@ -199,7 +199,8 @@ async function conItems(env, pedidos) {
   return pedidos.map(p => ({
     codigo: p.codigo, fecha: iso(p.creado), origen: p.origen, estado: p.estado, procesado: iso(p.procesado), procesado_por: p.procesado_por,
     cliente: { registrado: p.cliente_id != null, nombre: p.nombre, email: p.email, celular: p.celular },
-    entrega: { tipo: p.entrega, distrito: p.distrito, direccion: p.direccion, referencia: p.referencia, destino: p.destino, agencia: p.agencia },
+    entrega: { tipo: p.entrega, distrito: p.distrito, direccion: p.direccion, referencia: p.referencia, destino: p.destino, agencia: p.agencia,
+      horario: p.horario || null }, // «ya» o "AAAA-MM-DD HH:MM": lo que eligió el cliente al pedir
     subtotal: p.subtotal, descuento: p.descuento, envio: p.envio, total: p.total, consultar: !!p.precio_pendiente, origen_stock: p.origen_stock,
     editado: iso(p.editado), editado_por: p.editado_por,
     entregado: iso(p.entregado), entregado_por: p.entregado_por, // confirmado y ya entregado (lo marca el panel)

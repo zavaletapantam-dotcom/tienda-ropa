@@ -128,6 +128,7 @@ const MSG = {
   semana_invalida: "Marca al menos un día en cada lista de días.",
   reparto_invalido: "En el reparto, «desde» tiene que ser antes que «hasta».",
   cierre_invalido: "La hora de compra para hoy tiene que ser antes del cierre.",
+  franjas_invalidas: "Los horarios del cliente tienen que caber justos en el reparto y tener bloques enteros (por ejemplo, de 8 a. m. a 8 p. m. en horarios de 240 minutos = 3 horarios).",
   ezzeta_invalido: "El orden tiene que ser: corte de EZZETA, luego entrega a Shalom y luego salida de Shalom.",
   llegada_invalida: "En la llegada a Nuevo Chimbote, «desde» tiene que ser antes que «hasta».",
   reglas_invalidas: "Revisa las reglas de entrega.",
@@ -532,7 +533,8 @@ const DESDE = { almacen: "desde tu almacén", proveedor: "desde el proveedor" };
 const ENTREGA = { domicilio: "Envío a domicilio", recojo: "Recojo en tienda", provincia: "Envío a provincia" };
 const ped = { estado: "pendiente", q: "" };
 function entregaTexto(e) {
-  if (e.tipo === "domicilio") return `<b>Envío a domicilio</b><br>${esc(e.direccion || "")}${e.distrito ? `, ${esc(e.distrito)}` : ""}${e.referencia ? `<br>Referencia: ${esc(e.referencia)}` : ""}`;
+  if (e.tipo === "domicilio") return `<b>Envío a domicilio</b><br>${esc(e.direccion || "")}${e.distrito ? `, ${esc(e.distrito)}` : ""}${e.referencia ? `<br>Referencia: ${esc(e.referencia)}` : ""}`
+    + (e.horario ? `<br><span class="chip ${e.horario === "ya" ? "chip--warn" : "chip--teal"}">${e.horario === "ya" ? "⚡ Lo quiere ya" : `Eligió: ${esc(horarioPanel(e.horario))}`}</span>` : "");
   if (e.tipo === "recojo") return "<b>Recojo en tienda</b>";
   if (e.tipo === "provincia") return `<b>Envío a provincia por ${esc(C.courier)}</b><br>${esc(e.destino || "")}${e.agencia ? `<br>Agencia: ${esc(e.agencia)}` : ""}`;
   return "A coordinar por WhatsApp";
@@ -882,6 +884,19 @@ async function demoraShalom(afectados, fecha) {
 const bloqueTxt = (bl, R = C.reglas) => franjaTexto(bl, (() => { const m = minutosHora(bl) + (+R.bloqueMin || 60); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; })());
 const diaReserva = f => fDiaLargo(new Date(f + "T17:00:00Z"));
 const reservaTxt = r => `el ${diaReserva(r.fecha)}, ${bloqueTxt(r.bloque)}${r.excepcion ? " · hoy coordinado" : ""}`;
+/* Horario que eligió el cliente al pedir: "ya" (Lo quiero ya) o "AAAA-MM-DD HH:MM" (día e inicio de la franja) */
+const franjaPanel = h => (window.franjasEntrega ? window.franjasEntrega(C.reglas).find(x => x.desde === h) : null) || { desde: h, hasta: null };
+function horarioPanel(v) {
+  if (v === "ya") return "lo quiere ya (hoy, lo antes posible)";
+  const [f, h] = String(v).split(" "), fr = franjaPanel(h);
+  return `${diaReserva(f)}, ${fr.hasta ? franjaTexto(fr.desde, fr.hasta) : `desde las ${horaTexto(h)}`}`;
+}
+// ¿Ese día y bloque caen en el horario que eligió? (sin horario, o «ya»: sí)
+function enHorario(v, o) {
+  if (!v || v === "ya" || !o) return true;
+  const [f, h] = v.split(" "), fr = franjaPanel(h), m = minutosHora(o.bloque);
+  return o.clave === f && m >= minutosHora(h) && (!fr.hasta || m < minutosHora(fr.hasta));
+}
 /* Mensaje para pedir al cliente que acepte la nueva fecha */
 const waCambioFecha = (p, r) => {
   const cel = waCel(p.cliente.celular), nombre = (p.cliente.nombre || "").split(" ")[0];
@@ -900,8 +915,9 @@ async function elegirReserva(p, origen, modo = "aprobar") {
   const opts = exc => window.opcionesEntrega(Date.now(), tipo, R, O, modo !== "aprobar" ? { desdeAhora: true, max: 60 } : { excepcion: exc, max: 60 });
   // «Entrega hoy coordinada»: stock en tienda, entre la hora de compra local y el cierre, si hoy queda un bloque con cupo
   const hoyClave = new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
-  const puedeHoy = modo === "aprobar" && tipo === "almacen" && R.hoyCoordinado !== false && m >= minutosHora(R.corteLocal) && m < minutosHora(R.cierre)
-    && opts(true).some(o => o.clave === hoyClave);
+  const deHoy = l => l.filter(o => o.clave === hoyClave).length;
+  const puedeHoy = modo === "aprobar" && tipo === "almacen" && R.hoyCoordinado !== false && m < minutosHora(R.cierre) && deHoy(opts(true)) > deHoy(opts(false));
+  const hor = p.entrega.horario || "";
   let res = false;
   const lista = exc => opts(exc).map((o, i) => `<option value="${i}">${esc(fDiaLargo(o.dia))} · ${esc(bloqueTxt(o.bloque))} · ${o.libres === Infinity ? "" : `quedan ${o.libres}`}</option>`).join("");
   await ventana({
@@ -910,7 +926,8 @@ async function elegirReserva(p, origen, modo = "aprobar") {
         <label class="chk"><input type="radio" name="rvDom" value="si">Sí: reservar día y bloque</label>
         <label class="chk"><input type="radio" name="rvDom" value="no">No: provincia o se coordina aparte (sin reserva)</label></div>` : ""}
       <div id="rvCaja"${sinForma ? " hidden" : ""}>
-        ${puedeHoy ? `<label class="chk chk--txt"><input type="checkbox" id="rvHoy"><span>Entrega hoy coordinada (el cliente la pidió por WhatsApp y hay cupo y tiempo)</span></label>` : ""}
+        ${hor ? `<div class="alert${hor === "ya" ? " alert--warn" : ""}">${hor === "ya" ? "⚡ El cliente eligió <b>Lo quiero ya</b>: hoy, lo antes posible." : `El cliente eligió <b>${esc(horarioPanel(hor))}</b>.`}</div>` : ""}
+        ${puedeHoy ? `<label class="chk chk--txt"><input type="checkbox" id="rvHoy"${hor === "ya" ? " checked" : ""}><span>Entrega hoy coordinada (el cliente la pidió y hay cupo: vale el bloque en curso)</span></label>` : ""}
         <div class="f"><label for="rvOp">Día y bloque</label><select class="sel" id="rvOp"></select>
           <small class="f__nota">${modo !== "aprobar" ? "Desde ahora, con la preparación mínima." : `Propuesto: el primer bloque libre (preparación mínima ${+R.prepMin || 0} min${tipo === "proveedor" ? ", después de recoger en Shalom" : ""}).`}</small></div>
         <div class="alert alert--warn" id="rvEta" hidden></div>
@@ -942,13 +959,17 @@ async function elegirReserva(p, origen, modo = "aprobar") {
       const pintar = () => {
         const exc = !!($("#rvHoy", dd) || {}).checked;
         $("#rvOp", dd).innerHTML = lista(exc) || `<option value="">Sin cupos en las próximas semanas</option>`;
+        // Al aprobar se propone el primer bloque libre dentro del horario que eligió el cliente (si aún hay)
+        const i = modo === "aprobar" && hor && hor !== "ya" ? opts(exc).findIndex(o => enHorario(hor, o)) : -1;
+        if (i > 0) $("#rvOp", dd).value = String(i);
         aviso();
       };
       const aviso = () => {
         const o = opts(!!($("#rvHoy", dd) || {}).checked)[+$("#rvOp", dd).value], a = $("#rvEta", dd);
-        const tarde = o && p.eta_vista && o.clave > p.eta_vista;
-        a.hidden = !tarde;
-        if (tarde) a.innerHTML = `El cliente vio la entrega para el <b>${esc(diaReserva(p.eta_vista))}</b>; con este bloque queda <b>${esc(reservaTxt({ fecha: o.clave, bloque: o.bloque }))}</b> Pídele su aceptación: <a class="lnk" href="${waCambioFecha(p, { fecha: o.clave, bloque: o.bloque })}" target="_blank" rel="noopener">${I.wa}Escribirle por WhatsApp</a>`;
+        const tarde = o && p.eta_vista && o.clave > p.eta_vista, fuera = o && hor && !enHorario(hor, o);
+        a.hidden = !(tarde || fuera);
+        if (fuera) a.innerHTML = `El cliente eligió <b>${esc(horarioPanel(hor))}</b>; con este bloque queda <b>${esc(reservaTxt({ fecha: o.clave, bloque: o.bloque }))}</b> Pídele su aceptación: <a class="lnk" href="${waCambioFecha(p, { fecha: o.clave, bloque: o.bloque })}" target="_blank" rel="noopener">${I.wa}Escribirle por WhatsApp</a>`;
+        else if (tarde) a.innerHTML = `El cliente vio la entrega para el <b>${esc(diaReserva(p.eta_vista))}</b>; con este bloque queda <b>${esc(reservaTxt({ fecha: o.clave, bloque: o.bloque }))}</b> Pídele su aceptación: <a class="lnk" href="${waCambioFecha(p, { fecha: o.clave, bloque: o.bloque })}" target="_blank" rel="noopener">${I.wa}Escribirle por WhatsApp</a>`;
       };
       pintar();
       $("#rvOp", dd).addEventListener("change", aviso);
@@ -962,7 +983,7 @@ async function elegirReserva(p, origen, modo = "aprobar") {
 const diasTxt = d => `${+d} ${+d === 1 ? "día" : "días"}`;
 function pintarReglas() {
   const el = $("#pReglas"), R = C.reglas; if (!el || !R || typeof window.horaTexto !== "function") return;
-  el.innerHTML = `<div><span>Reglas de entrega</span><b>Reparto ${franjaTexto(R.repartoDesde, R.repartoHasta)}</b><em>Stock en tienda: aprobado antes de las ${horaTexto(R.corteLocal)}, se entrega hoy; si no, mañana. Por pedido: corte de EZZETA a las ${horaTexto(R.corte)}, llega en ${diasTxt(R.diasTransito)} y se entrega ese día si se puede recoger. Provincia: ${diasTxt(R.diasProvincia)} hasta la agencia.</em></div>
+  el.innerHTML = `<div><span>Reglas de entrega</span><b>Reparto ${franjaTexto(R.repartoDesde, R.repartoHasta)}</b><em>Horarios del cliente: ${window.franjasEntrega ? window.franjasEntrega(R).map(f => franjaTexto(f.desde, f.hasta)).join(", ") : ""}. Stock en tienda: aprobado antes de las ${horaTexto(R.corteLocal)}, se entrega hoy; si no, mañana. Por pedido: corte de EZZETA a las ${horaTexto(R.corte)}, llega en ${diasTxt(R.diasTransito)} y se entrega ese día si se puede recoger. Provincia: ${diasTxt(R.diasProvincia)} hasta la agencia.</em></div>
     <a class="btn" href="#entregas">${I.editar}Cambiar</a>`;
   el.hidden = false;
 }
@@ -980,7 +1001,7 @@ const CAMPO_REGLA = {
   shalomSale: "Shalom sale de Lima", diasTransito: "Días hasta Nuevo Chimbote", llegaDesde: "Llega desde", llegaHasta: "Llega hasta",
   shalomDias: "Días que Shalom deja recoger", diasProvincia: "Días a provincia",
   cuposDia: "Entregas por día", cuposBloque: "Entregas por bloque", bloqueMin: "Duración del bloque (min)", prepMin: "Preparación mínima (min)",
-  hoyCoordinado: "«¿Lo necesitas hoy?»",
+  hoyCoordinado: "«Lo quiero ya»", franjaMin: "Horarios del cliente (min)",
 };
 const diasSemTxt = d => DIAS_SEM.filter(([n]) => (d || []).includes(n)).map(([, t]) => t).join(", ") || "ninguno";
 const valorRegla = (k, v) => (typeof v === "boolean" ? (v ? "Sí" : "No") : Array.isArray(v) ? diasSemTxt(v) : HORA_OK.test(v || "") ? horaTexto(v) : v);
@@ -995,7 +1016,9 @@ function errorReglas(r) {
   if (!(r.corte < r.remision && r.remision <= r.shalomSale)) return "ezzeta_invalido";
   if (r.llegaDesde >= r.llegaHasta) return "llegada_invalida";
   if (!(Number.isInteger(r.cuposDia) && r.cuposDia >= 0 && r.cuposDia <= 200 && r.cuposBloque >= 1 && r.cuposBloque <= 100 && r.bloqueMin >= 15 && r.bloqueMin <= 240 && r.prepMin >= 0 && r.prepMin <= 480)) return "cupos_invalidos";
-  if ((minutosHora(r.repartoHasta) - minutosHora(r.repartoDesde)) % r.bloqueMin) return "bloques_invalidos";
+  const jor = minutosHora(r.repartoHasta) - minutosHora(r.repartoDesde);
+  if (jor % r.bloqueMin) return "bloques_invalidos";
+  if (!(Number.isInteger(r.franjaMin) && r.franjaMin >= r.bloqueMin && r.franjaMin <= jor && jor % r.franjaMin === 0 && r.franjaMin % r.bloqueMin === 0)) return "franjas_invalidas";
   return "";
 }
 async function vEntregas(m) {
@@ -1009,11 +1032,12 @@ async function vEntregas(m) {
     <form class="card ent" id="eForm" novalidate>
       <h2 class="ent__h">Reparto a domicilio <small>Chimbote y Nuevo Chimbote</small></h2>
       <div class="frm__2">${hora("repartoDesde", "Reparto desde")}${hora("repartoHasta", "Hasta")}</div>
-      <div class="frm__2">${hora("corteLocal", "Stock en tienda: aprobado antes de esta hora, se entrega hoy")}${hora("cierre", "Cierre: hasta esta hora se puede pedir «hoy» por WhatsApp")}</div>
+      <div class="frm__2">${hora("corteLocal", "Stock en tienda: aprobado antes de esta hora, se entrega hoy")}${hora("cierre", "Cierre: hasta esta hora se puede pedir «Lo quiero ya»")}</div>
       ${dias("repartoDias", "Días que MAISON reparte")}
       <div class="frm__2">${num("cuposDia", "Entregas por día (cupo)")}${num("cuposBloque", "Entregas por bloque")}</div>
       <div class="frm__2">${num("bloqueMin", "Duración de cada bloque (minutos)")}${num("prepMin", "Preparación mínima antes del bloque (minutos)")}</div>
-      <label class="chk chk--txt"><input type="checkbox" data-kb="hoyCoordinado"${R0.hoyCoordinado !== false ? " checked" : ""}><span>Ofrecer «¿Lo necesitas hoy?»: entre la hora de compra para hoy y el cierre, el cliente puede pedir la entrega de hoy por WhatsApp</span></label>
+      <div class="frm__2">${num("franjaMin", "Horarios que elige el cliente (minutos cada uno)")}<p class="f__nota">Ejemplo: de 8 a. m. a 8 p. m. en horarios de 240 minutos = de 8 a 12, de 12 a 4 y de 4 a 8.</p></div>
+      <label class="chk chk--txt"><input type="checkbox" data-kb="hoyCoordinado"${R0.hoyCoordinado !== false ? " checked" : ""}><span>Ofrecer «Lo quiero ya» (stock en tienda): hasta el cierre, si hoy queda cupo, el cliente pide la entrega de hoy y se coordina por WhatsApp</span></label>
       <h2 class="ent__h">Por pedido <small>EZZETA, Lima</small></h2>
       <div class="frm__2">${hora("corte", "Hora de corte: aprobado antes, se prepara ese día")}${hora("remision", "EZZETA entrega a Shalom")}</div>
       ${dias("ezzetaDias", "Días que EZZETA prepara y despacha")}
@@ -1070,7 +1094,8 @@ async function vEntregas(m) {
       <li>Por pedido, aprobado a las ${horaTexto(ant(r.corte))}: ${a(ant(r.corte), "proveedor")}</li>
       <li>Por pedido, aprobado a las ${horaTexto(r.corte)}: ${a(r.corte, "proveedor")}</li>
       <li>Provincia, aprobado a las ${horaTexto(ant(r.corte))}: llega a la agencia ${a(ant(r.corte), "proveedor", "provincia")}</li>
-      <li>Bloques: ${window.bloquesEntrega(r).map(b => bloqueTxt(b, r)).join(" · ")} (hasta ${r.cuposBloque} por bloque y ${r.cuposDia} al día)</li></ul>`;
+      <li>Bloques: ${window.bloquesEntrega(r).map(b => bloqueTxt(b, r)).join(" · ")} (hasta ${r.cuposBloque} por bloque y ${r.cuposDia} al día)</li>
+      <li>Horarios que elige el cliente: ${window.franjasEntrega(r).map(f => franjaTexto(f.desde, f.hasta)).join(" · ")}</li></ul>`;
   };
   form.addEventListener("input", vista); form.addEventListener("change", vista); vista();
   $("#eDeshacer").addEventListener("click", () => vEntregas(m).catch(x => toast(msg(x))));

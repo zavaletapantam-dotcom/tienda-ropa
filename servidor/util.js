@@ -187,6 +187,8 @@ export const REGLAS_ENTREGA_INICIAL = {
   llegaDesde: "12:00", llegaHasta: "15:00", shalomDias: [1, 2, 3, 4, 5, 6], diasProvincia: 2,
   // Fase 2: cupos de reparto (sumando stock en tienda, por pedido y mixtos), bloques de hora y preparación mínima
   cuposDia: 10, cuposBloque: 3, bloqueMin: 60, prepMin: 60, hoyCoordinado: true,
+  // Horarios que elige el cliente al pedir: la jornada en tramos de franjaMin minutos (de 8 a. m. a 8 p. m. en 240 → 3 horarios)
+  franjaMin: 240,
 };
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const minutosDe = h => { const [a, b] = String(h).split(":"); return (+a || 0) * 60 + (+b || 0); };
@@ -225,6 +227,10 @@ export function validarReglas(b) {
   // Los bloques tienen que caber justos en la jornada de reparto (por ejemplo, de 4 a 8 p. m. en bloques de 60 minutos)
   const jornada = minutosDe(r.repartoHasta) - minutosDe(r.repartoDesde);
   if (jornada % r.bloqueMin) return { error: "bloques_invalidos" };
+  // Horarios del cliente: caben justos en la jornada y cada uno tiene bloques enteros (sin dato: 240, o toda la jornada si no cabe)
+  const fm = b.franjaMin == null ? (jornada % 240 ? jornada : 240) : Number(b.franjaMin);
+  if (!Number.isInteger(fm) || fm < r.bloqueMin || fm > jornada || jornada % fm || fm % r.bloqueMin) return { error: "franjas_invalidas", campo: "franjaMin" };
+  r.franjaMin = fm;
   r.hoyCoordinado = b.hoyCoordinado !== false && b.hoyCoordinado !== 0 && b.hoyCoordinado !== "0";
   const ordenadas = {}; // siempre en el mismo orden que las iniciales (el historial se lee mejor)
   for (const k of Object.keys(REGLAS_ENTREGA_INICIAL)) ordenadas[k] = r[k];
@@ -270,13 +276,26 @@ export const flujoDe = (origen, entrega) => FLUJOS[(origen === "almacen" ? "alma
 export const ahoraPeru = () => { const d = new Date(Date.now() - 5 * 36e5); return { fecha: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
 export const fechaReal = f => FECHA_OK.test(f || "") && new Date(f + "T12:00:00Z").toISOString().slice(0, 10) === f;
+/* Horario que eligió el cliente: "ya" o "AAAA-MM-DD HH:MM" (día real, de hoy a 30 días, a una hora de inicio de franja de la
+   jornada). Cualquier otra cosa → null (el pedido se guarda igual; el horario es solo su preferencia) */
+export function revisarHorario(h, reglas) {
+  if (h === "ya") return "ya";
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(String(h || ""));
+  if (!m || !fechaReal(m[1]) || !HORA_RE.test(m[2])) return null;
+  const hoy = ahoraPeru().fecha, max = new Date(Date.parse(hoy + "T12:00:00Z") + 30 * 864e5).toISOString().slice(0, 10);
+  if (m[1] < hoy || m[1] > max) return null;
+  const a = minutosDe(reglas.repartoDesde), b = minutosDe(reglas.repartoHasta), f = +reglas.franjaMin || b - a, x = minutosDe(m[2]);
+  return x >= a && x < b && (x - a) % f === 0 ? `${m[1]} ${m[2]}` : null;
+}
 /* Revisa un día y bloque de entrega: { fecha, bloque } o { error }. Los cupos los revisa la base al guardar (SIN_CUPO). */
 export function revisarReserva(e, reglas) {
   if (!e || typeof e !== "object") return { error: "reserva_invalida" };
   if (!fechaReal(e.fecha)) return { error: "reserva_invalida" };
   if (!bloquesDe(reglas).includes(e.bloque)) return { error: "bloque_invalido" };
-  const hoy = ahoraPeru();
-  if (e.fecha < hoy.fecha || (e.fecha === hoy.fecha && minutosDe(e.bloque) < hoy.min + reglas.prepMin)) return { error: "bloque_pasado" };
+  const hoy = ahoraPeru(), coordinada = !!e.excepcion && e.fecha === hoy.fecha;
+  // Entrega hoy coordinada («Lo quiero ya»): vale también el bloque que está en curso; si no, con la preparación mínima
+  if (e.fecha < hoy.fecha || (e.fecha === hoy.fecha && (coordinada ? minutosDe(e.bloque) + reglas.bloqueMin <= hoy.min : minutosDe(e.bloque) < hoy.min + reglas.prepMin)))
+    return { error: "bloque_pasado" };
   return { fecha: e.fecha, bloque: e.bloque, excepcion: e.excepcion ? 1 : 0 };
 }
 

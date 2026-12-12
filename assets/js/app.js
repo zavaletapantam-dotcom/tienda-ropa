@@ -119,8 +119,8 @@ const cuandoTxt = (f, envio, largo = false) => (f.limite ? `a más tardar ${diaT
 const recibeTxt = (f, envio = "domicilio") => (envio === "provincia" ? `Llega ${cuandoTxt(f, envio)}` : `${f.coordinar ? "Entrega estimada:" : "Recíbelo"} ${cuandoTxt(f, envio)}`);
 const fechaDe = (p, color, talla, cant = 1, envio = "domicilio") => fechaEntrega(ahora(), tipoDe(p, color, talla, cant), envio);
 const etaDe = f => (f && f.dia ? claveDia(f.dia) : undefined); // "2026-12-07": el día que ve el cliente
-/* Enlace para pedir la entrega hoy (solo entre la hora de compra local y el cierre) */
-const hoyLink = nombre => `<a class="ent-hoy" href="${waLink(`Hola ${C.store} 👋, ¿puedo recibir hoy mi pedido${nombre ? ` (${nombre})` : ""}? Quisiera consultar la disponibilidad.`)}" target="_blank" rel="noopener">¿Lo necesitas hoy? Consulta disponibilidad por WhatsApp</a>`;
+/* Enlace para pedir la entrega hoy (stock en tienda que ya no llega hoy por las reglas, hasta el cierre y si hoy queda cupo) */
+const hoyLink = nombre => `<a class="ent-hoy" href="${waLink(`Hola ${C.store} 👋, quiero recibir hoy mi pedido${nombre ? ` (${nombre})` : ""}. ¿Me confirman si es posible?`)}" target="_blank" rel="noopener">¿Lo quieres hoy? Pídelo por WhatsApp</a>`;
 const tallaAria = (p, color, s) => `Talla ${s}, ${recibeTxt(fechaDe(p, color, s)).replace(/^Recíbelo/, "recíbelo").replace(/^Entrega/, "entrega")}`;
 /* Etiqueta bajo las tallas (ficha y vista rápida). Antes de elegir talla solo sale si todas las tallas del color van igual. */
 function entregaEtiqueta(p, color, talla, cant = 1) {
@@ -148,7 +148,7 @@ const alCambiarHora = fn => enHora.push(fn);
 function relojEntregas() {
   const fase = () => {
     const t = ahora(), R = C.reglas, m = Math.floor((t.getTime() - 5 * 36e5) / 6e4) % 1440;
-    return [diaPeru(t), ...[R.corte, R.corteLocal, R.cierre].map(h => m < minutosHora(h))].join("|");
+    return [diaPeru(t), ...[R.corte, R.corteLocal, R.cierre, R.repartoHasta].map(h => m < minutosHora(h)), Math.floor((m + (+R.prepMin || 0)) / (+R.bloqueMin || 60))].join("|");
   };
   let antes = fase();
   setInterval(() => { const f = fase(); if (f !== antes) { antes = f; enHora.forEach(fn => { try { fn(); } catch (_) {} }); } }, 20000);
@@ -431,7 +431,7 @@ function renderLayout() {
         <div class="cart__row"><span>Subtotal</span><b id="cartSub"></b></div>
         <div class="cart__row cart__row--save" id="cartSaveRow"><span>Estás ahorrando</span><b id="cartSave"></b></div>
         <p class="cart__ent" id="cartEnt" hidden></p>
-        <p class="cart__note">En el siguiente paso eliges <b>envío a domicilio</b> (${C.distritos.map(esc).join(" y ")})${C.recojoActivo ? ", <b>recojo en tienda</b>" : ""} o <b>envío a provincia</b> por ${esc(C.courier)}.</p>
+        <p class="cart__note">En el siguiente paso eliges <b>envío a domicilio</b> (${C.distritos.map(esc).join(" y ")})${C.recojoActivo ? ", <b>recojo en tienda</b>" : ""} o <b>envío a provincia</b> por ${esc(C.courier)}. A domicilio eliges tu horario.</p>
         <p class="cart__warn" id="cartWarn" hidden>Quita las prendas agotadas para continuar</p>
         <button type="button" class="btn-wa" id="cartNext">${I.wa}Comprar con un asesor</button>
         <div class="cart__links"><button type="button" data-cart-close>Seguir comprando</button><button type="button" id="cartClear">${I.trash}Vaciar carrito</button></div>
@@ -440,11 +440,16 @@ function renderLayout() {
         <button type="button" class="co__back" id="coBack">${I.prev}Volver al carrito</button>
         <h3>¿Cómo quieres recibir tu pedido?</h3>
         <div class="co__opts" role="radiogroup" aria-label="Forma de entrega">
-          ${coOptHTML("domicilio", I.truck, "Envío a domicilio", [`Solo ${C.distritos.map(esc).join(" y ")}`, envioTxt(), `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}: ves el día al elegir la talla`])}
+          ${coOptHTML("domicilio", I.truck, "Envío a domicilio", [`Solo ${C.distritos.map(esc).join(" y ")}`, envioTxt(), `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}: tú eliges el horario`])}
           ${!C.recojoActivo ? "" : coOptHTML("recojo", I.store, "Recojo en tienda", ["Sin costo", esc(C.recojo || "Dirección por confirmar") + (C.recojoRef ? ` (${esc(C.recojoRef)})` : "")])}
           ${coOptHTML("provincia", I.box, "Envío a provincia", [`A todo el Perú por ${esc(C.courier)}`, `Recoges tu pedido en la agencia ${esc(C.courier)} que elijas`, esc(C.provinciaCosto)])}
         </div>
         <p class="co__hint" id="coHint">Elige una opción para continuar</p>
+        <div class="co__hor" id="coHorF" hidden>
+          <span class="co__hort" id="coHorT">¿Cuándo lo quieres recibir? *</span>
+          <div class="hor" id="coHor" role="radiogroup" aria-labelledby="coHorT"></div>
+          <small class="co__hornota">El horario se confirma al aprobar tu pago.</small>
+        </div>
         <div class="co__fields" id="coFields" hidden>
           <div class="co__f"><label for="coName">Nombre y apellido *</label><input id="coName" autocomplete="name" required></div>
           <div class="co__f"><label for="coPhone">Celular</label><input id="coPhone" type="tel" inputmode="tel" autocomplete="tel"></div>
@@ -548,7 +553,9 @@ function fillConfig() {
     envio: money(C.envio), envioGratis: `desde ${C.envioGratisPrendas} prendas`, retoPuntos: `${C.reto.puntos} puntos`, retoUsuario: C.reto.usuario, retoHoras: `${C.reto.horas} horas`, entrega: `Reparto ${franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta)}`, pagos: PAGOS,
     // Reglas de entrega del panel (Términos): horas de corte, reparto y días a provincia
     corte: horaTexto(C.reglas.corte), corteLocal: horaTexto(C.reglas.corteLocal), cierre: horaTexto(C.reglas.cierre),
-    reparto: franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta), diasProvincia: `${+C.reglas.diasProvincia} ${+C.reglas.diasProvincia === 1 ? "día" : "días"}`,
+    reparto: franjaTexto(C.reglas.repartoDesde, C.reglas.repartoHasta),
+    franjas: (() => { const l = typeof franjasEntrega === "function" ? franjasEntrega().map(f => franjaTexto(f.desde, f.hasta)) : []; return l.length > 1 ? `${l.slice(0, -1).join(", ")} y ${l[l.length - 1]}` : l[0] || ""; })(),
+    diasProvincia: `${+C.reglas.diasProvincia} ${+C.reglas.diasProvincia === 1 ? "día" : "días"}`,
     transito: +C.reglas.diasTransito === 1 ? "al día siguiente" : `${+C.reglas.diasTransito} días después`, diasPedido: rangoDias(C.reglas.ezzetaDias), recojo: C.recojo ? C.recojo + (C.recojoRef ? ` (${C.recojoRef})` : "") : "Dirección por confirmar",
     diasCambio: C.diasCambio,
     packDiscount: Math.round(PACK.discount * 100) + "%",
@@ -821,9 +828,11 @@ function addToCart(p, { size, color, qty = 1 }) {
 }
 /* Pedido con datos de entrega */
 const CO_KEY = "maison_checkout";
+let HORARIO = ""; // horario de entrega a domicilio elegido: "ya" | "2026-12-12 08:00" | "" (sin elegir)
 const coData = () => {
   const v = id => $("#" + id).value.trim();
-  return { entrega: ($('#checkout input[name="entrega"]:checked') || {}).value || "", nombre: v("coName"), celular: v("coPhone"),
+  const entrega = ($('#checkout input[name="entrega"]:checked') || {}).value || "";
+  return { entrega, horario: entrega === "domicilio" ? HORARIO : "", nombre: v("coName"), celular: v("coPhone"),
     distrito: v("coDist"), direccion: v("coAddr"), referencia: v("coRef"),
     dep: v("coDep"), prov: v("coPrv"), distP: v("coDistP"), agencia: v("coAg"), agenciaAlt: v("coAgAlt") };
 };
@@ -912,7 +921,7 @@ function orderMsg(o, codigo, cup) {
   } else {
     l.push("🚚 *Entrega:* Envío a domicilio", `📍 *Dirección:* ${o.direccion}`, `🏙️ *Distrito:* ${o.distrito}`);
     if (o.referencia) l.push(`📝 *Referencia:* ${o.referencia}`);
-    l.push(`📦 *Envío:* ${env ? money(env) : ef && cup.tipo === "envio" ? "GRATIS (cupón)" : "GRATIS"}`, entregaResumenMsg("domicilio"));
+    l.push(`📦 *Envío:* ${env ? money(env) : ef && cup.tipo === "envio" ? "GRATIS (cupón)" : "GRATIS"}`, o.horario ? horarioMsg(o.horario) : entregaResumenMsg("domicilio"));
   }
   if (ef) l.push(L, cup.recompensa
     ? `🎟️ *Canje Puntos MAISON:* ${cup.puntos.toLocaleString("es-PE")} pts → ${cup.nombre}${desc ? ` −${money(desc)}` : ""}`
@@ -928,7 +937,43 @@ function entregaDelCarrito(envio = "domicilio") {
   return { f, mixto: !!(en.rap && en.lima), texto: (en.rap && en.lima ? (envio === "provincia" ? "Llega todo junto " : "Recíbelo todo junto ") + cuandoTxt(f, envio) : recibeTxt(f, envio)) };
 }
 const AVISO_FECHA = "La fecha se confirma al aprobar tu pago.";
-const entregaHTML = (envio, nombre) => { const e = entregaDelCarrito(envio); return e ? `<b>${esc(punto(e.texto))}</b><small class="ent-fecha">${AVISO_FECHA}</small>${e.f.coordinar && !e.mixto ? hoyLink(nombre) : ""}` : ""; };
+const entregaHTML = envio => { const e = entregaDelCarrito(envio); return e ? `<b>${esc(punto(e.texto))}</b><small class="ent-fecha">${AVISO_FECHA}</small>${e.f.coordinar && !e.mixto ? `<small class="ent-fecha ent-ya">¿Lo quieres hoy? En el siguiente paso elige «Lo quiero ya».</small>` : ""}` : ""; };
+/* ---------- Horario de entrega a domicilio que elige el cliente (12/12/2026) ----------
+   «Lo quiero ya» (todo en tienda: hoy, lo antes posible, coordinado por WhatsApp) o un día y una franja (de 8 a 12, de 12 a 4,
+   de 4 a 8…). Las franjas que ya no llegan a tiempo, o sin cupo, salen apagadas. Lo calcula horariosEntrega (datos.js). */
+const horariosCarrito = () => {
+  const en = entregaCarrito();
+  return en.rap + en.lima && typeof horariosEntrega === "function" ? horariosEntrega(ahora(), en.lima ? "proveedor" : "almacen") : null;
+};
+const mayus = s => s.charAt(0).toUpperCase() + s.slice(1);
+function diaHorario(d) {
+  const n = diaTxt(d, false);
+  return n === "hoy" || n === "mañana" ? `${mayus(n)} <small>${esc(nombreDia(d))}</small>` : esc(mayus(nombreDia(d)));
+}
+function horarioHTML(h) {
+  const ya = h.ya ? `<label class="hor__ya"><input type="radio" name="horario" value="ya"><span class="hor__ic">${I.rayo}</span><span class="hor__t"><b>Lo quiero ya</b><small>Hoy, lo antes posible. Lo coordinamos contigo por WhatsApp.</small></span></label>` : "";
+  return ya + h.dias.map(d => `<div class="hor__dia"><span class="hor__d">${diaHorario(d.dia)}</span><div class="hor__fs">${d.franjas.map(f =>
+    `<label class="hor__f${f.libre ? "" : " hor__f--off"}"${f.libre ? "" : ' title="Ya no se puede elegir"'}><input type="radio" name="horario" value="${f.valor}"${f.libre ? "" : " disabled"}><span>${esc(f.texto.replace(/^de /, ""))}</span></label>`).join("")}</div></div>`).join("");
+}
+/* Pinta el selector (solo si cambió, para no perder el foco) y deja marcada la elección si sigue disponible */
+function pintarHorario(o) {
+  const caja = $("#coHor"); if (!caja) return;
+  const h = o.entrega === "domicilio" ? horariosCarrito() : null;
+  $("#coHorF").hidden = !h; $("#coEtaD").hidden = !!h;
+  if (!h) return;
+  const html = horarioHTML(h);
+  if (caja.dataset.k !== html) { caja.innerHTML = html; caja.dataset.k = html; }
+  if (HORARIO && !$$('input[name="horario"]', caja).some(x => x.value === HORARIO && !x.disabled)) HORARIO = "";
+  $$('input[name="horario"]', caja).forEach(x => (x.checked = x.value === HORARIO));
+}
+/* Texto del horario elegido: "hoy, sábado 12 de diciembre, de 12 m. a 4 p. m." */
+function horarioTxt(v) {
+  if (v === "ya") return "hoy, lo antes posible";
+  const [f, h] = String(v).split(" "), fr = typeof franjasEntrega === "function" ? franjasEntrega().find(x => x.desde === h) : null;
+  return `${diaTxt(new Date(f + "T12:00:00-05:00"), true)}${fr ? `, ${franjaTexto(fr.desde, fr.hasta)}` : ""}`;
+}
+const horarioMsg = v => (v === "ya" ? "⚡ *Entrega: ¡LO QUIERO YA!* Hoy, lo antes posible (lo coordinamos por WhatsApp)"
+  : `📅 *Horario elegido:* ${horarioTxt(v)} (se confirma al aprobar el pago)`);
 /* Resumen de la entrega para el mensaje de WhatsApp */
 function entregaResumenMsg(envio) {
   const e = entregaDelCarrito(envio);
@@ -951,6 +996,7 @@ function renderCheckout() {
   $("#coShip").hidden = o.entrega !== "domicilio"; $("#coProv").hidden = o.entrega !== "provincia";
   if (o.entrega === "provincia") loadUbigeo().catch(() => {});
   $("#coEtaD span").innerHTML = entregaHTML("domicilio");
+  pintarHorario(o);
   $("#coEtaP span").innerHTML = entregaHTML("provincia");
   $("#coSub").textContent = money(cartSub()) + (cartAsk() ? " + a consultar" : "");
   $("#coShipCost").textContent = { "": "—", recojo: "Sin costo", provincia: C.provinciaCosto }[o.entrega] ?? (env ? money(env) : ef && cup.tipo === "envio" ? "Gratis (cupón)" : "Gratis");
@@ -1082,6 +1128,7 @@ function initCart() {
   $("#cartNext").addEventListener("click", () => showCheckout(true));
   $("#coBack").addEventListener("click", () => showCheckout(false));
   $("#checkout").addEventListener("input", renderCheckout);
+  $("#checkout").addEventListener("change", e => { if (e.target.name === "horario") { HORARIO = e.target.value; $("#coHorF").classList.remove("err"); } });
   $("#checkout").addEventListener("change", renderCheckout);
   $("#checkout").addEventListener("submit", e => {
     e.preventDefault();
@@ -1092,13 +1139,18 @@ function initCart() {
     const bad = need.filter(([, v]) => !v).map(([id]) => id);
     $$("#checkout .co__f").forEach(f => f.classList.remove("err"));
     if (bad.length) { bad.forEach(id => document.getElementById(id).closest(".co__f").classList.add("err")); document.getElementById(bad[0]).focus(); toast("Completa los datos marcados"); return; }
+    if (o.entrega === "domicilio" && !$("#coHorF").hidden && !o.horario) {
+      const hf = $("#coHorF"); hf.classList.remove("err"); void hf.offsetWidth; hf.classList.add("err");
+      hf.scrollIntoView({ block: "center", behavior: "smooth" }); toast("Elige cuándo quieres recibir tu pedido"); return;
+    }
     if (cartOut()) { toast("Quita las prendas agotadas para continuar"); showCheckout(false); return; }
     const cup = cuponElegido();
     if (cup && !efectoCuponCarrito(cup, o.entrega)) { toast("Eso no sirve en este pedido. Elige «No usar mis puntos» u otra opción"); $("#coCupSel").focus(); return; }
-    try { localStorage.setItem(CO_KEY, JSON.stringify(o)); } catch (_) {}
+    try { localStorage.setItem(CO_KEY, JSON.stringify({ ...o, horario: undefined })); } catch (_) {} // el horario no se guarda: cambia con la hora
     const codigo = nuevoCodigo();
     irAWhatsApp(waLink(orderMsg(o, codigo, cup)), {
-      codigo, origen: "carrito", datos: o, eta: o.entrega === "provincia" ? undefined : etaDe((entregaDelCarrito(o.entrega) || {}).f),
+      codigo, origen: "carrito", datos: o, // eta = el día que eligió (o el estimado): el panel avisa si la reserva queda para después
+      eta: o.entrega === "provincia" ? undefined : o.horario === "ya" ? claveDia(ahora()) : o.horario ? o.horario.slice(0, 10) : etaDe((entregaDelCarrito(o.entrega) || {}).f),
       items: cart.map(x => ({ slug: x.slug, color: x.color, talla: x.size, cantidad: x.qty })),
       ...(cup ? (cup.recompensa ? { canje: cup.recompensa } : { cupon: cup.codigo }) : {}),
     }, "Abriendo WhatsApp con tu pedido…");

@@ -2,7 +2,7 @@
    Rutas públicas de la tienda: catálogo, sesión, pedidos, cuenta del cliente y Libro de Reclamaciones
    ========================================================= */
 import { ErrorHttp, json, leerJson, texto, leerSesion, cerrarSesion, limitar, ipDe, catalogo, config, iso, COOKIE, borrarCookie, cumpleValido,
-  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega, ocupacion, fechaReal, envioGratis } from "./util.js";
+  aleatorio, codigoCupon, CUPON_RE, efectoCupon, topePuntos, reglasEntrega, ocupacion, fechaReal, envioGratis, revisarHorario } from "./util.js";
 
 const googleListo = env => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 const r2 = n => Math.round(n * 100) / 100;
@@ -90,6 +90,8 @@ export async function crearPedido({ env, request }) {
   const prendas = items.reduce((s, i) => s + i.cantidad, 0);
   const envio = entrega === "domicilio" ? (envioGratis(cfg, prendas) ? 0 : cfg.envio) : entrega === "recojo" ? 0 : null;
   const destino = entrega === "provincia" ? [d.distP, d.prov, d.dep].map(x => texto(x, 60)).filter(Boolean).join(", ") || null : null;
+  // Horario que eligió para el envío a domicilio («Lo quiero ya» o día y franja): se guarda como preferencia para el panel
+  const horario = entrega === "domicilio" && d.horario ? revisarHorario(d.horario, await reglasEntrega(env, 0)) : null;
   const agencia = entrega === "provincia" ? texto(d.agencia, 150) || (texto(d.agenciaAlt, 150) ? "Sin agencia cerca, prefiere: " + texto(d.agenciaAlt, 150) : null) : null;
 
   const ses = await leerSesion(env, request, "cliente");
@@ -119,13 +121,14 @@ export async function crearPedido({ env, request }) {
     const total = r2(subtotal - desc + (env_ || 0));
     return env.DB.batch([
       env.DB.prepare(`INSERT INTO pedidos (codigo, origen, cliente_id, nombre, celular, entrega, distrito, direccion, referencia, destino, agencia,
-          subtotal, descuento, envio, total, precio_pendiente, cupon_id, cupon_codigo, cupon_nombre, cupon_tipo, cupon_valor, cupon_desc, eta_vista)
-          VALUES (?, ?, (SELECT id FROM clientes WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          subtotal, descuento, envio, total, precio_pendiente, cupon_id, cupon_codigo, cupon_nombre, cupon_tipo, cupon_valor, cupon_desc, eta_vista, horario)
+          VALUES (?, ?, (SELECT id FROM clientes WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(codigo, origen, ses ? ses.id : null, texto(d.nombre, 120), texto(d.celular, 30), entrega,
           entrega === "domicilio" ? texto(d.distrito, 60) : null, entrega === "domicilio" ? texto(d.direccion, 200) : null,
           entrega === "domicilio" ? texto(d.referencia, 200) : null, destino, agencia, subtotal, desc, env_, total, pendiente,
           cup ? cup.id : null, codCupon, cup ? cup.nombre : canjeNombre, cup ? cup.tipo : null, cup ? cup.valor : null, cup ? cup.desc : 0,
-          entrega !== "provincia" && fechaReal(b.eta) ? b.eta : null), // día de entrega que vio el cliente (para avisar si cambia al aprobar)
+          entrega !== "provincia" && fechaReal(b.eta) ? b.eta : null, // día de entrega que vio el cliente (para avisar si cambia al aprobar)
+          horario),
       ...items.map(i => env.DB.prepare(`INSERT INTO pedido_items (pedido_id, slug, nombre, color, talla, cantidad, precio)
           VALUES ((SELECT id FROM pedidos WHERE codigo = ?), ?, ?, ?, ?, ?, ?)`).bind(codigo, i.slug, i.nombre, i.color, i.talla, i.cantidad, i.precio)),
     ]).then(() => total);
